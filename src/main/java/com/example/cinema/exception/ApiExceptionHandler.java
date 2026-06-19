@@ -22,6 +22,7 @@ import jakarta.servlet.http.HttpServletRequest;
 
 @RestControllerAdvice(assignableTypes = { MovieController.class, MemberApiController.class, MemberBookingController.class,
         MemberOrderController.class, MemberNotificationController.class })
+@SuppressWarnings("deprecation")
 public class ApiExceptionHandler {
 
     @ExceptionHandler(TicketPurchaseRuleViolationException.class)

@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.MockMvc;
 @WebMvcTest(MemberBookingController.class)
 @AutoConfigureMockMvc(addFilters = false)
 @DisplayName("舊版訂票 API 下線測試")
+@SuppressWarnings("deprecation")
 class MemberBookingControllerTest {
 
     @Autowired

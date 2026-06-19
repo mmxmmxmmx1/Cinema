@@ -6,7 +6,7 @@ Version: v1.0 Portfolio Release
 
 ## 專案現況（以目前程式碼為準）
 
-- Spring Boot：`3.5.11`（`pom.xml`）
+- Spring Boot：`3.5.15`（`pom.xml`）
 - Java：`17`
 - 資料庫：MySQL `8.0.x`（建議 `8.0.36+`）
 - 前端：Vue（本機靜態檔）+ Thymeleaf
@@ -130,6 +130,7 @@ mvn spring-boot:run
 API 路徑：
 - 主要提供 `/api/**` 與 `/api/v1/**` 雙路徑
 - 實際可用端點以各 controller 的 `@RequestMapping` 宣告為準
+- 舊版 `/member/api/bookings` 與 `/member/api/v1/bookings` 已停用，固定回 `410 Gone`；目前訂單流程使用 `/member/api/orders`
 
 前端資源說明：
 - Vue 由本機靜態檔載入：`/js/vendor/vue.global.prod.js`

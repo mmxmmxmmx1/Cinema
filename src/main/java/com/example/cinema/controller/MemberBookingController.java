@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping({ "/member/api", "/member/api/v1" })
+@Deprecated(since = "0.0.1", forRemoval = false)
 public class MemberBookingController {
 
     @PostMapping("/bookings")
