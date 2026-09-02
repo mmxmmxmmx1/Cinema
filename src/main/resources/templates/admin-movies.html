@@ -1,32 +1,8 @@
 <!DOCTYPE html>
 <html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title th:text="${title}">電影資料管理</title>
-    <style>
-        body { font-family: "Noto Sans TC", "Segoe UI", Arial, sans-serif; margin: 0; background: #0f1424; color: #f8f9ff; }
-        header { padding: 28px 36px; background: linear-gradient(135deg, #24325f, #1a2342); }
-        main { max-width: 1400px; margin: 0 auto; padding: 24px 36px; display: grid; gap: 16px; }
-        section { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 16px; }
-        label { display: block; margin: 8px 0 6px; color: #d7e5ff; }
-        input, textarea { width: 100%; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; color: #fff; padding: 8px 10px; }
-        textarea { min-height: 96px; resize: vertical; }
-        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-        th, td { padding: 10px; border-bottom: 1px solid rgba(255,255,255,0.08); text-align: left; vertical-align: middle; }
-        th { color: #9ad0ff; }
-        .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
-        .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
-        button { background: #3b7ddd; color: #fff; border: none; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
-        button.secondary { background: #41527e; }
-        button.danger { background: #ba4a4a; }
-        a { color: #8ec7ff; text-decoration: none; }
-        .ok { color: #b9ffda; }
-        .err { color: #ffb1b1; }
-        .movie-id-link { color: #8ec7ff; }
-    </style>
+<head th:replace="~{fragments/layout :: head(${title}, '/css/backoffice.css')}">
 </head>
-<body>
+<body class="backoffice-page admin-movies-page">
 <header>
     <h1 th:text="${title}">電影資料管理</h1>
     <p>管理電影基本資料、海報、輪播圖與啟用狀態。</p>

@@ -55,12 +55,14 @@ class MemberOrderWebE2EIntegrationTest {
         setTestClock(2026, 2, 12, 7, 10);
 
         jdbcTemplate.execute("DROP TABLE IF EXISTS audit_logs");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS order_side_effect_outbox");
         jdbcTemplate.execute("DROP TABLE IF EXISTS notifications");
         jdbcTemplate.execute("DROP TABLE IF EXISTS payment_transactions");
         jdbcTemplate.execute("DROP TABLE IF EXISTS payment_idempotency");
         jdbcTemplate.execute("DROP TABLE IF EXISTS member_tickets");
         jdbcTemplate.execute("DROP TABLE IF EXISTS member_order_items");
         jdbcTemplate.execute("DROP TABLE IF EXISTS member_orders");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS member_screening_quota_slots");
         jdbcTemplate.execute("DROP TABLE IF EXISTS member_point_balance");
         jdbcTemplate.execute("DROP TABLE IF EXISTS member_point_ledger");
         jdbcTemplate.execute("DROP TABLE IF EXISTS member_point_redemptions");
@@ -82,6 +84,8 @@ class MemberOrderWebE2EIntegrationTest {
                         "member_id BIGINT NOT NULL, " +
                         "movie_id VARCHAR(50) NOT NULL, " +
                         "showtime_id VARCHAR(50) NOT NULL, " +
+                        "show_date DATE NULL, " +
+                        "show_start_at TIMESTAMP NULL, " +
                         "auditorium VARCHAR(100) NOT NULL, " +
                         "total_qty INT NOT NULL, " +
                         "unit_price INT NOT NULL DEFAULT 300, " +
@@ -97,6 +101,16 @@ class MemberOrderWebE2EIntegrationTest {
                         "payment_reference VARCHAR(100) NULL, " +
                         "payment_mode VARCHAR(20) NULL, " +
                         "updated_at TIMESTAMP NULL)");
+        jdbcTemplate.execute(
+                "CREATE TABLE member_screening_quota_slots (" +
+                        "member_id BIGINT NOT NULL, " +
+                        "movie_id VARCHAR(50) NOT NULL, " +
+                        "showtime_id VARCHAR(50) NOT NULL, " +
+                        "show_start_at TIMESTAMP NOT NULL, " +
+                        "slot_no TINYINT NOT NULL, " +
+                        "order_id BIGINT NOT NULL, " +
+                        "PRIMARY KEY (member_id, movie_id, showtime_id, show_start_at, slot_no))");
+
         jdbcTemplate.execute(
                 "CREATE TABLE member_order_items (" +
                         "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
@@ -141,12 +155,22 @@ class MemberOrderWebE2EIntegrationTest {
         jdbcTemplate.execute(
                 "CREATE TABLE notifications (" +
                         "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "event_key VARCHAR(160) NULL UNIQUE, " +
                         "member_id BIGINT NOT NULL, " +
                         "category VARCHAR(30) NOT NULL, " +
                         "title VARCHAR(150) NOT NULL, " +
                         "message VARCHAR(500) NOT NULL, " +
                         "read_at TIMESTAMP NULL, " +
                         "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+        jdbcTemplate.execute(
+                "CREATE TABLE order_side_effect_outbox (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, event_key VARCHAR(160) NOT NULL UNIQUE, " +
+                        "event_type VARCHAR(40) NOT NULL, member_id BIGINT NOT NULL, order_id BIGINT NOT NULL, " +
+                        "amount INT NOT NULL DEFAULT 0, event_detail VARCHAR(500) NULL, happened_at TIMESTAMP NOT NULL, " +
+                        "attempt_count INT NOT NULL DEFAULT 0, next_attempt_at TIMESTAMP NOT NULL, " +
+                        "processed_at TIMESTAMP NULL, last_error VARCHAR(1000) NULL, " +
+                        "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                        "updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
         jdbcTemplate.execute(
                 "CREATE TABLE audit_logs (" +
                         "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +

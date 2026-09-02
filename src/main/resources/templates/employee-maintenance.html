@@ -1,58 +1,8 @@
 <!DOCTYPE html>
 <html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title th:text="${title}">提交維修申請</title>
-    <style>
-        body { font-family: "Noto Sans TC", "Segoe UI", Arial, sans-serif; margin: 0; background: #0f1424; color: #f8f9ff; }
-        header { padding: 28px 38px; background: linear-gradient(135deg, #26304f, #1d263d); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25); }
-        h1 { margin: 0; font-size: 26px; }
-        main { padding: 28px 38px; max-width: 1400px; margin: 0 auto; display: grid; gap: 16px; }
-        section { background: rgba(255, 255, 255, 0.04); border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.1); padding: 18px; }
-        label { display: block; margin: 10px 0 6px; color: #d7e5ff; }
-        input, textarea, select { width: 100%; max-width: 760px; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 6px; color: #fff; padding: 8px 10px; }
-        textarea { min-height: 120px; resize: vertical; }
-        button { background: #3b7ddd; color: #fff; border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; margin-top: 14px; }
-        button:hover { background: #5390ff; }
-        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-        th, td { padding: 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); text-align: left; }
-        th { color: #9ad0ff; font-weight: 700; }
-        .status { font-weight: 700; color: #bfe4ff; }
-        .inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-        .inline select, .inline input { max-width: 160px; }
-        .ok { color: #b9ffda; }
-        .err { color: #ffb1b1; }
-        a { color: #8ec7ff; text-decoration: none; }
-        a:hover { text-decoration: underline; }
-        .btn-link {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            background: #4d5f8f;
-            color: #fff;
-            border: none;
-            padding: 10px 20px;
-            border-radius: 8px;
-            cursor: pointer;
-            font-size: 14px;
-            font-weight: 600;
-            text-decoration: none;
-        }
-        .btn-link:hover {
-            background: #5d73ab;
-            text-decoration: none;
-        }
-        .section-title { margin-top: 0; }
-        .footer-links {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            flex-wrap: wrap;
-        }
-    </style>
+<head th:replace="~{fragments/layout :: head(${title}, '/css/backoffice.css')}">
 </head>
-<body>
+<body class="backoffice-page employee-maintenance-page">
 <header>
     <h1 th:text="${title}">提交維修申請</h1>
 </header>

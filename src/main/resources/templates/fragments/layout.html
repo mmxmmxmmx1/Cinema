@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
+<head th:fragment="head(pageTitle, stylesheet)">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title th:text="${pageTitle != null && !#strings.isEmpty(pageTitle) ? pageTitle : '很好睡電影院'}">很好睡電影院</title>
+    <link rel="stylesheet" href="/css/page-base.css">
+    <link th:if="${stylesheet != null && !#strings.isEmpty(stylesheet)}"
+          rel="stylesheet" th:href="${stylesheet}">
+</head>
+<body>
+</body>
+</html>

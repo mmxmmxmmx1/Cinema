@@ -43,7 +43,12 @@ public class MemberNotificationService {
     }
 
     public void notifyOrderCreated(long memberId, long orderId, int totalPrice) {
+        notifyOrderCreated(memberId, orderId, totalPrice, "ORDER_CREATED:" + orderId);
+    }
+
+    void notifyOrderCreated(long memberId, long orderId, int totalPrice, String eventKey) {
         notificationSender.send(new NotificationCommand(
+                eventKey,
                 memberId,
                 "ORDER",
                 "訂單已建立",
@@ -51,7 +56,12 @@ public class MemberNotificationService {
     }
 
     public void notifyPaymentSuccess(long memberId, long orderId, String reference) {
+        notifyPaymentSuccess(memberId, orderId, reference, "PAYMENT_SUCCEEDED:" + orderId);
+    }
+
+    void notifyPaymentSuccess(long memberId, long orderId, String reference, String eventKey) {
         notificationSender.send(new NotificationCommand(
+                eventKey,
                 memberId,
                 "PAYMENT",
                 "付款成功",
@@ -59,7 +69,12 @@ public class MemberNotificationService {
     }
 
     public void notifyPaymentFailed(long memberId, long orderId, String reason) {
+        notifyPaymentFailed(memberId, orderId, reason, null);
+    }
+
+    void notifyPaymentFailed(long memberId, long orderId, String reason, String eventKey) {
         notificationSender.send(new NotificationCommand(
+                eventKey,
                 memberId,
                 "PAYMENT",
                 "付款失敗",
@@ -67,7 +82,12 @@ public class MemberNotificationService {
     }
 
     public void notifyOrderExpired(long memberId, long orderId, int timeoutMinutes) {
+        notifyOrderExpired(memberId, orderId, timeoutMinutes, "ORDER_EXPIRED:" + orderId);
+    }
+
+    void notifyOrderExpired(long memberId, long orderId, int timeoutMinutes, String eventKey) {
         notificationSender.send(new NotificationCommand(
+                eventKey,
                 memberId,
                 "ORDER",
                 "訂單逾時",
@@ -75,7 +95,12 @@ public class MemberNotificationService {
     }
 
     public void notifyOrderCancelled(long memberId, long orderId) {
+        notifyOrderCancelled(memberId, orderId, "ORDER_CANCELLED:" + orderId);
+    }
+
+    void notifyOrderCancelled(long memberId, long orderId, String eventKey) {
         notificationSender.send(new NotificationCommand(
+                eventKey,
                 memberId,
                 "ORDER",
                 "訂單已取消",

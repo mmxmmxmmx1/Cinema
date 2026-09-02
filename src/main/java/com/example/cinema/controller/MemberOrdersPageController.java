@@ -23,33 +23,37 @@ import com.example.cinema.dto.OrderDetailResponse;
 import com.example.cinema.dto.OrderSummaryResponse;
 import com.example.cinema.exception.TicketPurchaseRuleViolationException;
 import com.example.cinema.model.Movie;
+import com.example.cinema.model.OrderStatus;
 import com.example.cinema.model.Showtime;
+import com.example.cinema.service.MemberOrderQueryService;
 import com.example.cinema.service.MemberOrderService;
 import com.example.cinema.service.MovieService;
+import com.example.cinema.service.OrderPolicy;
 
 import org.springframework.beans.factory.annotation.Value;
 
 @Controller
 public class MemberOrdersPageController {
 
-    private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-            .withZone(AppClock.zoneId());
-    private static final DateTimeFormatter SHOW_TS = DateTimeFormatter.ofPattern("MM/dd HH:mm")
-            .withZone(AppClock.zoneId());
+    private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    private static final DateTimeFormatter SHOW_TS = DateTimeFormatter.ofPattern("MM/dd HH:mm");
 
     private final MemberOrderService memberOrderService;
+    private final MemberOrderQueryService memberOrderQueryService;
     private final MovieService movieService;
-    private final int pendingTimeoutMinutes;
+    private final OrderPolicy orderPolicy;
     private final int notificationRetentionDays;
 
     public MemberOrdersPageController(
             MemberOrderService memberOrderService,
+            MemberOrderQueryService memberOrderQueryService,
             MovieService movieService,
-            @Value("${app.order.pending-timeout-minutes:15}") int pendingTimeoutMinutes,
+            OrderPolicy orderPolicy,
             @Value("${app.notification.retention-days:30}") int notificationRetentionDays) {
         this.memberOrderService = memberOrderService;
+        this.memberOrderQueryService = memberOrderQueryService;
         this.movieService = movieService;
-        this.pendingTimeoutMinutes = Math.max(1, pendingTimeoutMinutes);
+        this.orderPolicy = orderPolicy;
         this.notificationRetentionDays = Math.max(1, notificationRetentionDays);
     }
 
@@ -62,12 +66,13 @@ public class MemberOrdersPageController {
         List<MemberOrderSummaryVm> inactiveOrders = new ArrayList<>();
 
         try {
-            List<OrderSummaryResponse> raw = memberOrderService.listAllOrders(username, 300);
+            List<OrderSummaryResponse> raw = memberOrderQueryService.listAllOrders(username, 300);
             Instant now = AppClock.nowInstant();
-            Map<String, Integer> durationByShowtime = resolveShowtimeDurations(raw);
+            Map<String, Movie> movieSnapshot = loadMovieSnapshot(raw);
+            Map<String, Integer> durationByShowtime = resolveShowtimeDurations(raw, movieSnapshot);
 
             for (OrderSummaryResponse order : raw) {
-                MemberOrderSummaryVm vm = toVm(order);
+                MemberOrderSummaryVm vm = toVm(order, movieSnapshot);
                 String status = normalizeStatus(order.status());
                 if ("PENDING".equals(status) || "FAILED".equals(status)) {
                     pendingOrFailedOrders.add(vm);
@@ -103,8 +108,10 @@ public class MemberOrdersPageController {
             RedirectAttributes redirectAttributes) {
         String username = authentication == null ? null : authentication.getName();
         try {
-            OrderDetailResponse raw = memberOrderService.getOrder(username, orderId);
-            model.addAttribute("order", toDetailVm(raw));
+            OrderDetailResponse raw = memberOrderQueryService.getOrder(username, orderId);
+            Map<String, Movie> movieSnapshot = movieService.getMovieCatalogSnapshot(
+                    raw.movieId() == null ? List.of() : List.of(raw.movieId()));
+            model.addAttribute("order", toDetailVm(raw, movieSnapshot));
             return "member-order-detail";
         } catch (Exception ex) {
             redirectAttributes.addFlashAttribute("error", "找不到此訂單或無權限查看。");
@@ -127,14 +134,19 @@ public class MemberOrdersPageController {
         return "redirect:/member/orders";
     }
 
-    private MemberOrderSummaryVm toVm(OrderSummaryResponse o) {
-        String movieTitle = movieTitle(o.movieId());
-        String showtime = showtimeStart(o.movieId(), o.showtimeId(), o.showStartAt());
-        CancelPolicy cancelPolicy = evaluateCancelPolicy(o.status(), o.showStartAt());
+    private MemberOrderSummaryVm toVm(OrderSummaryResponse o, Map<String, Movie> movieSnapshot) {
+        String movieTitle = movieTitle(o.movieId(), movieSnapshot);
+        String showtime = showtimeStart(o.movieId(), o.showtimeId(), o.showStartAt(), movieSnapshot);
+        OrderPolicy.CancellationDecision cancelPolicy = orderPolicy.evaluateCancellation(
+                OrderStatus.fromDb(o.status()),
+                o.showStartAt());
         String normalizedStatus = normalizeStatus(o.status());
         String pendingRemainLabel = buildPendingRemainLabel(normalizedStatus, o.createdAt());
+        boolean payable = isPayable(normalizedStatus, o.createdAt());
         return new MemberOrderSummaryVm(
                 o.orderId(),
+                o.movieId(),
+                o.showtimeId(),
                 movieTitle,
                 showtime,
                 o.auditorium(),
@@ -144,17 +156,23 @@ public class MemberOrdersPageController {
                 statusLabel(normalizedStatus),
                 fmt(o.createdAt()),
                 fmt(o.paidAt()),
-                cancelPolicy.cancellable(),
+                cancelPolicy.allowed(),
                 cancelPolicy.reason(),
-                pendingRemainLabel);
+                pendingRemainLabel,
+                payable);
     }
 
-    private MemberOrderDetailVm toDetailVm(OrderDetailResponse o) {
-        String movieTitle = movieTitle(o.movieId());
-        String showtime = showtimeStart(o.movieId(), o.showtimeId(), o.showStartAt());
-        CancelPolicy cancelPolicy = evaluateCancelPolicy(o.status(), o.showStartAt());
+    private MemberOrderDetailVm toDetailVm(OrderDetailResponse o, Map<String, Movie> movieSnapshot) {
+        String movieTitle = movieTitle(o.movieId(), movieSnapshot);
+        String showtime = showtimeStart(o.movieId(), o.showtimeId(), o.showStartAt(), movieSnapshot);
+        String normalizedStatus = normalizeStatus(o.status());
+        OrderPolicy.CancellationDecision cancelPolicy = orderPolicy.evaluateCancellation(
+                OrderStatus.fromDb(normalizedStatus),
+                o.showStartAt());
         return new MemberOrderDetailVm(
                 o.orderId(),
+                o.movieId(),
+                o.showtimeId(),
                 movieTitle,
                 showtime,
                 o.auditorium(),
@@ -171,8 +189,9 @@ public class MemberOrdersPageController {
                 o.failureReason(),
                 o.paymentAttempts(),
                 o.seatIds(),
-                cancelPolicy.cancellable(),
-                cancelPolicy.reason());
+                cancelPolicy.allowed(),
+                cancelPolicy.reason(),
+                isPayable(normalizedStatus, o.createdAt()));
     }
 
     private boolean isUpcomingOrInProgress(OrderSummaryResponse order, Instant now, Map<String, Integer> durationByShowtime) {
@@ -185,7 +204,9 @@ public class MemberOrdersPageController {
         return showEnd.isAfter(now);
     }
 
-    private Map<String, Integer> resolveShowtimeDurations(List<OrderSummaryResponse> orders) {
+    private Map<String, Integer> resolveShowtimeDurations(
+            List<OrderSummaryResponse> orders,
+            Map<String, Movie> movieSnapshot) {
         Map<String, Integer> map = new HashMap<>();
         if (orders == null || orders.isEmpty()) {
             return map;
@@ -198,7 +219,7 @@ public class MemberOrdersPageController {
             if (map.containsKey(key)) {
                 continue;
             }
-            int duration = movieService.getShowtime(order.movieId(), order.showtimeId())
+            int duration = findShowtime(movieSnapshot, order.movieId(), order.showtimeId())
                     .map(showtime -> Math.max(0, showtime.getDurationMinutes()))
                     .orElse(0);
             map.put(key, duration);
@@ -211,20 +232,28 @@ public class MemberOrdersPageController {
     }
 
     private String buildPendingRemainLabel(String status, Instant createdAt) {
-        if (!"PENDING".equals(status) || createdAt == null) {
-            if ("FAILED".equals(status)) {
+        if (!("PENDING".equals(status) || "FAILED".equals(status)) || createdAt == null) {
+            if ("FAILED".equals(status) && createdAt == null) {
                 return "付款失敗，可重新付款或取消訂單。";
             }
             return null;
         }
-        Instant deadline = createdAt.plus(pendingTimeoutMinutes, ChronoUnit.MINUTES);
+        Instant deadline = createdAt.plus(orderPolicy.pendingTimeoutMinutes(), ChronoUnit.MINUTES);
         Instant now = AppClock.nowInstant();
         if (!now.isBefore(deadline)) {
             return "超過付款時限，系統將於 1 分鐘內自動轉為失效。";
         }
+        if ("FAILED".equals(status)) {
+            return "付款失敗，可在付款時限內重新付款或取消訂單。";
+        }
         long remainingSeconds = ChronoUnit.SECONDS.between(now, deadline);
         long remainingMinutes = Math.max(1, (remainingSeconds + 59) / 60);
         return "待付款，剩餘約 " + remainingMinutes + " 分鐘。";
+    }
+
+    private boolean isPayable(String status, Instant createdAt) {
+        return ("PENDING".equals(status) || "FAILED".equals(status))
+                && !orderPolicy.isPastPendingTimeout(createdAt);
     }
 
     private static String normalizeStatus(String status) {
@@ -242,53 +271,71 @@ public class MemberOrdersPageController {
         };
     }
 
-    private String movieTitle(String movieId) {
+    private Map<String, Movie> loadMovieSnapshot(List<OrderSummaryResponse> orders) {
+        if (orders == null || orders.isEmpty()) {
+            return Map.of();
+        }
+        return movieService.getMovieCatalogSnapshot(orders.stream()
+                .filter(java.util.Objects::nonNull)
+                .map(OrderSummaryResponse::movieId)
+                .toList());
+    }
+
+    private static String movieTitle(String movieId, Map<String, Movie> movieSnapshot) {
         if (movieId == null) {
             return "";
         }
-        Optional<Movie> movie = movieService.getMovieWithAvailability(movieId);
-        return movie.map(Movie::getTitle).orElse(movieId);
+        Movie movie = movieSnapshot.get(movieId);
+        return movie == null ? movieId : movie.getTitle();
     }
 
-    private String showtimeStart(String movieId, String showtimeId, Instant showStartAt) {
+    private String showtimeStart(
+            String movieId,
+            String showtimeId,
+            Instant showStartAt,
+            Map<String, Movie> movieSnapshot) {
         if (showStartAt != null) {
-            return SHOW_TS.format(showStartAt);
+            return AppClock.format(showStartAt, SHOW_TS);
         }
         if (movieId == null || showtimeId == null) {
             return "";
         }
+        Optional<Showtime> showtime = findShowtime(movieSnapshot, movieId, showtimeId);
         try {
-            Instant resolved = movieService.resolveShowStartInstant(movieId, showtimeId);
-            return SHOW_TS.format(resolved);
+            Instant resolved = showtime.map(movieService::resolveShowStartInstant).orElse(null);
+            if (resolved == null) {
+                return showtimeId;
+            }
+            return AppClock.format(resolved, SHOW_TS);
         } catch (Exception ex) {
-            Optional<Showtime> showtime = movieService.getShowtime(movieId, showtimeId);
             return showtime.map(Showtime::getStartTime).orElse(showtimeId);
         }
     }
 
-    private static String fmt(Instant value) {
-        return value == null ? "" : TS.format(value);
+    private static Optional<Showtime> findShowtime(
+            Map<String, Movie> movieSnapshot,
+            String movieId,
+            String showtimeId) {
+        if (movieId == null || showtimeId == null) {
+            return Optional.empty();
+        }
+        Movie movie = movieSnapshot.get(movieId);
+        if (movie == null) {
+            return Optional.empty();
+        }
+        return movie.getShowtimes().stream()
+                .filter(showtime -> showtimeId.equals(showtime.getId()))
+                .findFirst();
     }
 
-    private CancelPolicy evaluateCancelPolicy(String status, Instant showStartAt) {
-        if ("PENDING".equalsIgnoreCase(status) || "FAILED".equalsIgnoreCase(status)) {
-            return new CancelPolicy(true, null);
-        }
-        if (!"PAID".equalsIgnoreCase(status)) {
-            return new CancelPolicy(false, "此訂單狀態不可取消。");
-        }
-        if (showStartAt == null) {
-            return new CancelPolicy(false, "無法判定開演時間，暫時不可取消。");
-        }
-        Instant deadline = showStartAt.minus(30, ChronoUnit.MINUTES);
-        if (!AppClock.nowInstant().isBefore(deadline)) {
-            return new CancelPolicy(false, "開演前 30 分鐘內與開演後不可取消。");
-        }
-        return new CancelPolicy(true, null);
+    private static String fmt(Instant value) {
+        return value == null ? "" : AppClock.format(value, TS);
     }
 
     public record MemberOrderSummaryVm(
             long orderId,
+            String movieId,
+            String showtimeId,
             String movieTitle,
             String showtimeStartTime,
             String auditorium,
@@ -300,11 +347,14 @@ public class MemberOrdersPageController {
             String paidAt,
             boolean cancellable,
             String cancelHint,
-            String pendingRemainLabel) {
+            String pendingRemainLabel,
+            boolean payable) {
     }
 
     public record MemberOrderDetailVm(
             long orderId,
+            String movieId,
+            String showtimeId,
             String movieTitle,
             String showtimeStartTime,
             String auditorium,
@@ -322,9 +372,7 @@ public class MemberOrdersPageController {
             int paymentAttempts,
             List<String> seatIds,
             boolean cancellable,
-            String cancelHint) {
-    }
-
-    private record CancelPolicy(boolean cancellable, String reason) {
+            String cancelHint,
+            boolean payable) {
     }
 }

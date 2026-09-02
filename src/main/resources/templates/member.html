@@ -1,22 +1,20 @@
 <!DOCTYPE html>
 <html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
-<head>
-    <meta charset="UTF-8">
-    <title th:text="${title}">會員專屬頁面</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/css/member-area.css">
+<head th:replace="~{fragments/layout :: head(${title}, '/css/member-area.css')}">
 </head>
 <body class="member-area">
 <header class="member-header">
     <h1 th:text="${title}">很好睡電影院會員專區</h1>
     <p class="member-subtitle" th:text="${message}">歡迎回來！查看您的專屬優惠與即將到來的電影體驗。</p>
 </header>
+<nav th:replace="~{fragments/member :: navigation(${memberCurrentPath}, ${memberUnreadCount})}"></nav>
 <main class="member-main">
+    <th:block th:replace="~{fragments/member :: flash}"></th:block>
     <section class="member-card">
         <h2>紅利點數</h2>
-        <p>目前累積：<strong th:text="${(memberPoints != null ? #numbers.formatInteger(memberPoints, 1, 'COMMA') : '0') + ' 點'}">0 點</strong></p>
+        <p>目前餘額：<strong th:classappend="${memberPoints != null && memberPoints < 0} ? ' member-error-text' : ''"
+                         th:text="${(memberPoints != null ? #numbers.formatInteger(memberPoints, 1, 'COMMA') : '0') + ' 點'}">0 點</strong></p>
+        <p class="member-error-text" th:if="${memberPoints != null && memberPoints < 0}">後續獲得的點數會優先抵扣目前負債。</p>
         <div class="member-actions">
             <a class="member-btn" href="/member/points">查看點數紀錄</a>
         </div>
@@ -88,18 +86,7 @@
             </li>
         </ul>
     </section>
-    <form method="post" action="/member/logout">
-        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-        <button class="member-btn" type="submit">登出會員</button>
-    </form>
-    <div class="member-actions">
-        <a href="/member/password/change">修改密碼</a>
-    </div>
-    <form id="member-auto-logout" method="post" action="/member/logout" hidden>
-        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-    </form>
-    <a href="/">← 返回首頁</a>
 </main>
-<script defer src="/js/modules/legacy-pages.js?v=20260219-02"></script>
+<th:block th:replace="~{fragments/member :: session-support}"></th:block>
 </body>
 </html>

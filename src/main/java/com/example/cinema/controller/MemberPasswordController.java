@@ -1,9 +1,10 @@
 package com.example.cinema.controller;
 
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.context.SecurityContextImpl;
 import org.springframework.stereotype.Controller;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -11,19 +12,41 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
+import com.example.cinema.config.SecurityConfig;
 import com.example.cinema.exception.UserRegistrationException;
+import com.example.cinema.exception.RateLimitExceededException;
+import com.example.cinema.service.ApiRateLimitService;
+import com.example.cinema.service.SessionService;
+import com.example.cinema.service.SessionService.Realm;
 import com.example.cinema.service.UserService;
 
 import jakarta.servlet.http.HttpSession;
+import jakarta.servlet.http.HttpServletRequest;
+
+import java.time.Duration;
+import java.util.Locale;
 
 @Controller
 @RequestMapping("/member/password")
 public class MemberPasswordController {
 
     private final UserService userService;
+    private final SessionService sessionService;
+    private final ApiRateLimitService apiRateLimitService;
+    private final int forgotLimitPerMinute;
+    private final int resetLimitPerMinute;
 
-    public MemberPasswordController(UserService userService) {
+    public MemberPasswordController(
+            UserService userService,
+            SessionService sessionService,
+            ApiRateLimitService apiRateLimitService,
+            @Value("${app.rate-limit.password-forgot-per-minute:5}") int forgotLimitPerMinute,
+            @Value("${app.rate-limit.password-reset-per-minute:10}") int resetLimitPerMinute) {
         this.userService = userService;
+        this.sessionService = sessionService;
+        this.apiRateLimitService = apiRateLimitService;
+        this.forgotLimitPerMinute = Math.max(1, forgotLimitPerMinute);
+        this.resetLimitPerMinute = Math.max(1, resetLimitPerMinute);
     }
 
     @GetMapping("/forgot")
@@ -37,9 +60,11 @@ public class MemberPasswordController {
     @PostMapping("/forgot")
     public String issueResetToken(
             @RequestParam("username") String username,
+            HttpServletRequest request,
             RedirectAttributes redirectAttributes) {
         String safeUsername = username == null ? "" : username.trim();
         try {
+            checkPublicPasswordRateLimit("password-forgot", safeUsername, request, forgotLimitPerMinute);
             String token = userService.issueMemberPasswordResetToken(safeUsername);
             redirectAttributes.addFlashAttribute("success", "若帳號存在，已建立 15 分鐘內有效的重設碼。");
             if (token != null) {
@@ -47,6 +72,9 @@ public class MemberPasswordController {
                 redirectAttributes.addFlashAttribute("demoToken", token);
             }
             return "redirect:/member/password/reset?username=" + safeUsername;
+        } catch (RateLimitExceededException ex) {
+            redirectAttributes.addFlashAttribute("error", ex.getMessage());
+            return "redirect:/member/password/forgot";
         } catch (UserRegistrationException ex) {
             redirectAttributes.addFlashAttribute("error", ex.getMessage());
             return "redirect:/member/password/forgot";
@@ -72,8 +100,16 @@ public class MemberPasswordController {
             @RequestParam("token") String token,
             @RequestParam("newPassword") String newPassword,
             @RequestParam("confirmPassword") String confirmPassword,
+            HttpServletRequest request,
+            HttpSession session,
             RedirectAttributes redirectAttributes) {
         String safeUsername = username == null ? "" : username.trim();
+        try {
+            checkPublicPasswordRateLimit("password-reset", safeUsername, request, resetLimitPerMinute);
+        } catch (RateLimitExceededException ex) {
+            redirectAttributes.addFlashAttribute("error", ex.getMessage());
+            return "redirect:/member/password/reset?username=" + safeUsername;
+        }
         if (!newPassword.equals(confirmPassword)) {
             redirectAttributes.addFlashAttribute("error", "新密碼與確認密碼不一致。");
             return "redirect:/member/password/reset?username=" + safeUsername;
@@ -81,6 +117,7 @@ public class MemberPasswordController {
 
         try {
             userService.resetMemberPasswordWithToken(safeUsername, token, newPassword);
+            clearMemberAuthentication(session);
             redirectAttributes.addFlashAttribute("success", "密碼重設成功，請使用新密碼登入。");
             return "redirect:/member/login";
         } catch (UserRegistrationException ex) {
@@ -109,8 +146,8 @@ public class MemberPasswordController {
                 ? authentication
                 : SecurityContextHolder.getContext().getAuthentication();
         if (auth == null && session != null) {
-            Object securityContext = session.getAttribute("SPRING_SECURITY_CONTEXT");
-            if (securityContext instanceof SecurityContextImpl context) {
+            Object securityContext = session.getAttribute(SecurityConfig.MEMBER_SECURITY_CONTEXT_KEY);
+            if (securityContext instanceof SecurityContext context) {
                 auth = context.getAuthentication();
             }
         }
@@ -126,6 +163,7 @@ public class MemberPasswordController {
 
         try {
             userService.changeMemberPassword(username, currentPassword, newPassword);
+            clearMemberAuthentication(session);
             redirectAttributes.addFlashAttribute("success", "密碼已更新，請以新密碼重新登入。");
             return "redirect:/member/login";
         } catch (UserRegistrationException ex) {
@@ -134,6 +172,33 @@ public class MemberPasswordController {
         } catch (Exception ex) {
             redirectAttributes.addFlashAttribute("error", "密碼更新失敗，請稍後再試。");
             return "redirect:/member/password/change";
+        }
+    }
+
+    private void clearMemberAuthentication(HttpSession session) {
+        if (session != null) {
+            session.removeAttribute(SecurityConfig.MEMBER_SECURITY_CONTEXT_KEY);
+            sessionService.clearAuthentication(session, Realm.MEMBER);
+            sessionService.resetAttempts(session, Realm.MEMBER);
+        }
+        SecurityContextHolder.clearContext();
+    }
+
+    private void checkPublicPasswordRateLimit(
+            String action,
+            String username,
+            HttpServletRequest request,
+            int limitPerMinute) {
+        String ip = request == null || request.getRemoteAddr() == null || request.getRemoteAddr().isBlank()
+                ? "unknown-ip"
+                : request.getRemoteAddr().trim();
+        apiRateLimitService.check(action + "-ip", ip, limitPerMinute, Duration.ofMinutes(1));
+        if (username != null && !username.isBlank()) {
+            apiRateLimitService.check(
+                    action + "-account",
+                    username.trim().toLowerCase(Locale.ROOT),
+                    limitPerMinute,
+                    Duration.ofMinutes(1));
         }
     }
 }

@@ -18,8 +18,10 @@ import org.springframework.web.bind.annotation.RestController;
 import com.example.cinema.dto.OrderCreateRequest;
 import com.example.cinema.dto.OrderDetailResponse;
 import com.example.cinema.dto.OrderSummaryResponse;
+import com.example.cinema.dto.PaymentOptionsResponse;
 import com.example.cinema.exception.TicketPurchaseRuleViolationException;
 import com.example.cinema.service.ApiRateLimitService;
+import com.example.cinema.service.MemberOrderQueryService;
 import com.example.cinema.service.MemberOrderService;
 import com.example.cinema.service.PaymentMode;
 
@@ -34,6 +36,7 @@ import org.springframework.beans.factory.annotation.Value;
 public class MemberOrderController {
 
     private final MemberOrderService memberOrderService;
+    private final MemberOrderQueryService memberOrderQueryService;
     private final ApiRateLimitService apiRateLimitService;
     private final int createLimitPerMinute;
     private final int payLimitPerMinute;
@@ -42,12 +45,14 @@ public class MemberOrderController {
 
     public MemberOrderController(
             MemberOrderService memberOrderService,
+            MemberOrderQueryService memberOrderQueryService,
             ApiRateLimitService apiRateLimitService,
             @Value("${app.payment.allow-mode-override:false}") boolean allowPaymentModeOverride,
             @Value("${app.rate-limit.order-create-per-minute:20}") int createLimitPerMinute,
             @Value("${app.rate-limit.order-pay-per-minute:20}") int payLimitPerMinute,
             @Value("${app.rate-limit.order-cancel-per-minute:20}") int cancelLimitPerMinute) {
         this.memberOrderService = memberOrderService;
+        this.memberOrderQueryService = memberOrderQueryService;
         this.apiRateLimitService = apiRateLimitService;
         this.allowPaymentModeOverride = allowPaymentModeOverride;
         this.createLimitPerMinute = Math.max(1, createLimitPerMinute);
@@ -104,13 +109,18 @@ public class MemberOrderController {
     @GetMapping
     public ResponseEntity<List<OrderSummaryResponse>> list(Authentication authentication) {
         String username = authentication == null ? null : authentication.getName();
-        return ResponseEntity.ok(memberOrderService.listAllOrders(username, 300));
+        return ResponseEntity.ok(memberOrderQueryService.listAllOrders(username, 300));
+    }
+
+    @GetMapping("/payment-options")
+    public PaymentOptionsResponse paymentOptions() {
+        return new PaymentOptionsResponse(allowPaymentModeOverride);
     }
 
     @GetMapping("/{orderId}")
     public ResponseEntity<OrderDetailResponse> detail(Authentication authentication, @PathVariable long orderId) {
         String username = authentication == null ? null : authentication.getName();
-        return ResponseEntity.ok(memberOrderService.getOrder(username, orderId));
+        return ResponseEntity.ok(memberOrderQueryService.getOrder(username, orderId));
     }
 
     private String requestKey(String username, HttpServletRequest request) {

@@ -1,0 +1,26 @@
+{
+  "name": "cinema-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "build": "node frontend/scripts/build.mjs",
+    "build:check": "node frontend/scripts/build.mjs --check",
+    "lint": "eslint frontend/src frontend/scripts frontend/test",
+    "test": "node --test frontend/test/*.test.mjs",
+    "check": "npm run lint && npm test && npm run build:check"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@vue/compiler-dom": "3.3.4",
+    "acorn": "8.15.0",
+    "acorn-walk": "8.3.4",
+    "eslint": "10.9.1",
+    "globals": "16.5.0",
+    "magic-string": "0.30.21",
+    "vue": "3.3.4"
+  }
+}

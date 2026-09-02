@@ -133,7 +133,7 @@ class SecurityAccessIntegrationTest {
     }
 
     @Test
-    @DisplayName("SPA 路徑應套用 SPA CSP（包含 unsafe-eval）")
+    @DisplayName("SPA 路徑應套用不含 unsafe-eval 的標準 CSP")
     void shouldApplySpaCspOnSpaRoutes() throws Exception {
         MockHttpSession session = new MockHttpSession();
         session.setAttribute("memberAuthenticated", true);
@@ -141,7 +141,9 @@ class SecurityAccessIntegrationTest {
         mockMvc.perform(get("/movies/mv-01").session(session))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Content-Security-Policy",
-                        Matchers.containsString("script-src 'self' 'unsafe-eval'")));
+                        Matchers.containsString("script-src 'self'")))
+                .andExpect(header().string("Content-Security-Policy",
+                        Matchers.not(Matchers.containsString("'unsafe-eval'"))));
     }
 
     @Test

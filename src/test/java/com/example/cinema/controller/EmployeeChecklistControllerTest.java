@@ -2,6 +2,7 @@ package com.example.cinema.controller;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -61,7 +62,10 @@ class EmployeeChecklistControllerTest {
     @Test
     @DisplayName("POST /employee/checklist 應儲存並導回列表")
     void shouldSaveChecklistAndRedirect() throws Exception {
-        when(employeeChecklistService.saveChecklist(any(), anyString(), anyList())).thenReturn(1);
+        Movie movie = new Movie("mv-01", "測試電影", "", "", "", List.of(
+                new Showtime("mv-01-st1", "10:00", 120, "1號廳")));
+        when(movieService.getMovies()).thenReturn(List.of(movie));
+        when(employeeChecklistService.saveChecklist(any(), anyString(), anySet(), anyList())).thenReturn(1);
 
         mockMvc.perform(post("/employee/checklist")
                         .with(csrf())
@@ -74,5 +78,26 @@ class EmployeeChecklistControllerTest {
                 .andExpect(status().is3xxRedirection())
                 .andExpect(view().name("redirect:/employee/checklist?date=2026-02-12"))
                 .andExpect(flash().attributeExists("success"));
+    }
+
+    @Test
+    @DisplayName("POST /employee/checklist 遇到非法代碼應顯示錯誤")
+    void shouldRejectInvalidChecklistCommand() throws Exception {
+        Movie movie = new Movie("mv-01", "測試電影", "", "", "", List.of(
+                new Showtime("mv-01-st1", "10:00", 120, "1號廳")));
+        when(movieService.getMovies()).thenReturn(List.of(movie));
+        when(employeeChecklistService.saveChecklist(any(), anyString(), anySet(), anyList()))
+                .thenThrow(new IllegalArgumentException("unknown item"));
+
+        mockMvc.perform(post("/employee/checklist")
+                        .with(csrf())
+                        .param("checkDate", "2026-02-12")
+                        .param("entries[0].auditorium", "1號廳")
+                        .param("entries[0].itemCode", "UNKNOWN")
+                        .param("entries[0].itemLabel", "未知")
+                        .param("entries[0].checked", "true"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(view().name("redirect:/employee/checklist?date=2026-02-12"))
+                .andExpect(flash().attributeExists("error"));
     }
 }

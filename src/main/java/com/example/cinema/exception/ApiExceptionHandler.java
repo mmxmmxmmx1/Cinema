@@ -3,6 +3,8 @@ package com.example.cinema.exception;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
@@ -25,6 +27,8 @@ import jakarta.servlet.http.HttpServletRequest;
 @SuppressWarnings("deprecation")
 public class ApiExceptionHandler {
 
+    private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
+
     @ExceptionHandler(TicketPurchaseRuleViolationException.class)
     public ResponseEntity<ApiError> purchaseRule(TicketPurchaseRuleViolationException ex, HttpServletRequest request) {
         return build(HttpStatus.BAD_REQUEST, "TICKET_RULE_VIOLATION", ex.getMessage(), request, null);
@@ -43,6 +47,13 @@ public class ApiExceptionHandler {
     @ExceptionHandler(RateLimitExceededException.class)
     public ResponseEntity<ApiError> rateLimit(RateLimitExceededException ex, HttpServletRequest request) {
         return build(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMIT_EXCEEDED", ex.getMessage(), request, null);
+    }
+
+    @ExceptionHandler(ServiceUnavailableException.class)
+    public ResponseEntity<ApiError> serviceUnavailable(
+            ServiceUnavailableException ex,
+            HttpServletRequest request) {
+        return build(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", ex.getMessage(), request, null);
     }
 
     @ExceptionHandler(UserRegistrationException.class)
@@ -66,6 +77,9 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> unknown(Exception ex, HttpServletRequest request) {
+        String traceId = request == null ? null : String.valueOf(request.getAttribute(TraceIdFilter.TRACE_ID_ATTR));
+        String path = request == null ? null : request.getRequestURI();
+        log.error("Unhandled API exception traceId={} path={}", traceId, path, ex);
         // Don't leak stack traces/implementation details to clients.
         return build(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Internal server error", request, null);
     }

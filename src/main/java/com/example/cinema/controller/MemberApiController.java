@@ -12,16 +12,19 @@ import com.example.cinema.dto.MemberRegisterResponse;
 import com.example.cinema.dto.MemberSummary;
 import com.example.cinema.model.User.UserType;
 import com.example.cinema.service.MemberLoyaltyService;
-import com.example.cinema.service.MemberOrderService;
+import com.example.cinema.service.MemberOrderQueryService;
+import com.example.cinema.service.ApiRateLimitService;
 import com.example.cinema.service.SessionService;
 import com.example.cinema.service.SessionService.Realm;
 import com.example.cinema.service.UserService;
 
 import jakarta.servlet.http.HttpSession;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
@@ -33,24 +36,32 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Duration;
+
 @RestController
 @RequestMapping({ "/api", "/api/v1" })
 public class MemberApiController {
 	
     private final SessionService sessionService;
     private final MemberLoyaltyService memberLoyaltyService;
-    private final MemberOrderService memberOrderService;
+    private final MemberOrderQueryService memberOrderQueryService;
     private final UserService userService;
+    private final ApiRateLimitService apiRateLimitService;
+    private final int registerLimitPerMinute;
 	
     public MemberApiController(
             SessionService sessionService,
             MemberLoyaltyService memberLoyaltyService,
-            MemberOrderService memberOrderService,
-            UserService userService) {
+            MemberOrderQueryService memberOrderQueryService,
+            UserService userService,
+            ApiRateLimitService apiRateLimitService,
+            @Value("${app.rate-limit.member-register-per-minute:10}") int registerLimitPerMinute) {
         this.sessionService = sessionService;
         this.memberLoyaltyService = memberLoyaltyService;
-        this.memberOrderService = memberOrderService;
+        this.memberOrderQueryService = memberOrderQueryService;
         this.userService = userService;
+        this.apiRateLimitService = apiRateLimitService;
+        this.registerLimitPerMinute = Math.max(1, registerLimitPerMinute);
     }
 
     @GetMapping("/auth/member")
@@ -79,8 +90,14 @@ public class MemberApiController {
 
     @PostMapping("/auth/member/register")
     public ResponseEntity<MemberRegisterResponse> registerMember(
-            @Valid @RequestBody MemberRegisterRequest request) {
+            @Valid @RequestBody MemberRegisterRequest request,
+            HttpServletRequest servletRequest) {
         String nickname = request.nickname() == null ? "" : request.nickname().trim();
+        apiRateLimitService.check(
+                "member-register-ip",
+                clientIp(servletRequest),
+                registerLimitPerMinute,
+                Duration.ofMinutes(1));
         long userId = userService.registerUser(nickname, request.password(), UserType.MEMBER, false);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(new MemberRegisterResponse(userId, nickname, "會員註冊成功"));
@@ -122,7 +139,7 @@ public class MemberApiController {
 
         String username = memberAuthentication.getName();
         int points = memberLoyaltyService.currentPoints(username);
-        List<MemberBooking> bookings = memberOrderService.listUpcomingBookings(username, 5).stream()
+        List<MemberBooking> bookings = memberOrderQueryService.listUpcomingBookings(username, 5).stream()
                 .map(b -> new MemberBooking(b.movieTitle(), b.showStartLabel(), b.auditorium()))
                 .toList();
         MemberSummary summary = new MemberSummary(points, bookings);
@@ -153,5 +170,10 @@ public class MemberApiController {
         return authentication.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
                 .collect(java.util.stream.Collectors.toSet());
+    }
+
+    private static String clientIp(HttpServletRequest request) {
+        String ip = request == null ? null : request.getRemoteAddr();
+        return ip == null || ip.isBlank() ? "unknown-ip" : ip.trim();
     }
 }

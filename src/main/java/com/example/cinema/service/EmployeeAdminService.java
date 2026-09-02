@@ -3,8 +3,8 @@ package com.example.cinema.service;
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.example.cinema.dao.EmployeeAdminDao;
 
@@ -41,22 +41,37 @@ public class EmployeeAdminService {
                 employeeAdminDao.findEmployees());
     }
 
-    public boolean updateEmployeeRole(String nickname, String roleCode) {
+    @Transactional
+    public boolean updateEmployeeRole(String nickname, String roleCode, String actorId) {
         String safeNickname = nickname == null ? "" : nickname.trim();
         String safeRole = roleCode == null ? "" : roleCode.trim().toUpperCase();
+        String safeActorId = actorId == null || actorId.isBlank() ? "unknown" : actorId.trim();
         if (safeNickname.isBlank() || safeRole.isBlank()) {
             throw new IllegalArgumentException("請選擇要調整的帳號與角色。");
         }
 
-        int updated = employeeAdminDao.updateEmployeeRole(safeNickname, safeRole);
+        employeeAdminDao.lockRoleId("ADMIN")
+                .orElseThrow(() -> new IllegalStateException("系統缺少 ADMIN 角色設定。"));
+        long targetRoleId = employeeAdminDao.findRoleId(safeRole)
+                .orElseThrow(() -> new IllegalArgumentException("不存在的角色：" + safeRole));
+        String currentRole = employeeAdminDao.findEmployeeRoleForUpdate(safeNickname).orElse(null);
+        if (currentRole == null) {
+            return false;
+        }
+        if ("ADMIN".equalsIgnoreCase(currentRole)
+                && !"ADMIN".equalsIgnoreCase(safeRole)
+                && employeeAdminDao.countEmployeesByRole("ADMIN") <= 1) {
+            throw new IllegalArgumentException("不能降權系統中最後一名 ADMIN。");
+        }
+        if (currentRole.equalsIgnoreCase(safeRole)) {
+            return true;
+        }
+
+        int updated = employeeAdminDao.updateEmployeeRole(safeNickname, targetRoleId);
         if (updated <= 0) {
             return false;
         }
-        try {
-            employeeAdminDao.insertRoleUpdateAudit(safeNickname, safeRole);
-        } catch (DataAccessException ignored) {
-            // Audit table may be unavailable in lightweight schemas.
-        }
+        employeeAdminDao.insertRoleUpdateAudit(safeActorId, safeNickname, safeRole);
         return true;
     }
 

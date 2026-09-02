@@ -20,8 +20,7 @@ import com.example.cinema.service.MemberNotificationService;
 @Controller
 public class MemberNotificationPageController {
 
-    private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-            .withZone(AppClock.zoneId());
+    private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private final MemberNotificationService memberNotificationService;
 
@@ -48,16 +47,14 @@ public class MemberNotificationPageController {
                             n.title(),
                             n.message(),
                             n.read(),
-                            TS.format(n.createdAt()),
-                            n.readAt() == null ? "" : TS.format(n.readAt())))
+                            AppClock.format(n.createdAt(), TS),
+                            n.readAt() == null ? "" : AppClock.format(n.readAt(), TS)))
                     .toList());
-            model.addAttribute("unreadCount", memberNotificationService.unreadCount(username));
             model.addAttribute("category", normalizeViewCategory(category));
             model.addAttribute("state", normalizeState(state));
             model.addAttribute("limit", safeLimit);
         } catch (Exception ex) {
             model.addAttribute("notifications", Collections.emptyList());
-            model.addAttribute("unreadCount", 0);
             model.addAttribute("category", normalizeViewCategory(category));
             model.addAttribute("state", normalizeState(state));
             model.addAttribute("limit", safeLimit);

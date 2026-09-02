@@ -37,6 +37,8 @@ class OperationsWorkflowIntegrationTest {
 
     @BeforeEach
     void setUpSchema() {
+        jdbcTemplate.execute("DROP TABLE IF EXISTS member_point_ledger");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS member_point_balance");
         jdbcTemplate.execute("DROP TABLE IF EXISTS member_point_redemptions");
         jdbcTemplate.execute("DROP TABLE IF EXISTS member_orders");
         jdbcTemplate.execute("DROP TABLE IF EXISTS members");
@@ -59,6 +61,8 @@ class OperationsWorkflowIntegrationTest {
                         "member_id BIGINT NOT NULL, " +
                         "movie_id VARCHAR(50) NOT NULL, " +
                         "showtime_id VARCHAR(50) NOT NULL, " +
+                        "show_date DATE NULL, " +
+                        "show_start_at TIMESTAMP NULL, " +
                         "auditorium VARCHAR(100) NOT NULL, " +
                         "total_qty INT NOT NULL, " +
                         "unit_price INT NOT NULL DEFAULT 300, " +
@@ -75,6 +79,25 @@ class OperationsWorkflowIntegrationTest {
                         "reward_name VARCHAR(100) NOT NULL, " +
                         "points_spent INT NOT NULL, " +
                         "note VARCHAR(255), " +
+                        "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+
+        jdbcTemplate.execute(
+                "CREATE TABLE member_point_balance (" +
+                        "member_id BIGINT PRIMARY KEY, " +
+                        "points_balance INT NOT NULL DEFAULT 0, " +
+                        "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
+        jdbcTemplate.execute(
+                "CREATE TABLE member_point_ledger (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "member_id BIGINT NOT NULL, " +
+                        "event_key VARCHAR(100) NOT NULL UNIQUE, " +
+                        "event_type VARCHAR(20) NOT NULL, " +
+                        "ref_order_id BIGINT NULL, " +
+                        "ref_redemption_id BIGINT NULL, " +
+                        "amount INT NOT NULL DEFAULT 0, " +
+                        "points_delta INT NOT NULL, " +
+                        "description VARCHAR(255) NOT NULL, " +
+                        "happened_at TIMESTAMP NOT NULL, " +
                         "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
 
         jdbcTemplate.execute(
@@ -116,6 +139,12 @@ class OperationsWorkflowIntegrationTest {
                 memberId,
                 Timestamp.from(Instant.now().minusSeconds(3600)),
                 Timestamp.from(Instant.now().minusSeconds(3500)));
+        Long orderId = jdbcTemplate.queryForObject("SELECT MAX(id) FROM member_orders", Long.class);
+        memberLoyaltyService.awardPaidOrder(
+                memberId,
+                orderId,
+                1200,
+                Instant.now().minusSeconds(3500));
 
         assertEquals(120, memberLoyaltyService.currentPoints("test123"));
         int remaining = memberLoyaltyService.redeem("test123", "POPCORN_S");
@@ -126,6 +155,40 @@ class OperationsWorkflowIntegrationTest {
         assertFalse(logs.isEmpty());
         assertTrue(logs.stream().anyMatch(log -> log.points() < 0));
         assertTrue(logs.stream().anyMatch(log -> log.points() > 0));
+    }
+
+    @Test
+    @DisplayName("點數重算應以完整帳本為準，且不得刪除超過顯示期限的帳本")
+    void shouldRecalculatePointsWithoutDeletingHistoricalLedger() {
+        Long memberId = jdbcTemplate.queryForObject(
+                "SELECT id FROM members WHERE nickname = ?",
+                Long.class,
+                "test123");
+        jdbcTemplate.update(
+                "INSERT INTO member_orders " +
+                        "(member_id, movie_id, showtime_id, auditorium, total_qty, unit_price, total_price, status, created_at, paid_at) " +
+                        "VALUES (?, 'mv-01', 'mv-01-st1', '1號廳', 4, 300, 1200, 'PAID', ?, ?)",
+                memberId,
+                Timestamp.from(Instant.now().minusSeconds(60L * 86_400L)),
+                Timestamp.from(Instant.now().minusSeconds(60L * 86_400L)));
+        Long orderId = jdbcTemplate.queryForObject("SELECT MAX(id) FROM member_orders", Long.class);
+        jdbcTemplate.update(
+                "INSERT INTO member_point_ledger " +
+                        "(member_id, event_key, event_type, ref_order_id, amount, points_delta, description, happened_at) " +
+                        "VALUES (?, ?, 'ORDER_PAID', ?, 1200, 120, '歷史付款回饋', ?)",
+                memberId,
+                "ORDER_PAID:" + orderId,
+                orderId,
+                Timestamp.from(Instant.now().minusSeconds(60L * 86_400L)));
+        jdbcTemplate.update(
+                "INSERT INTO member_point_balance (member_id, points_balance) VALUES (?, 0)",
+                memberId);
+
+        assertEquals(1, memberLoyaltyService.recalculateAllMemberPointBalances());
+        assertEquals(120, memberLoyaltyService.currentPoints("test123"));
+        assertEquals(
+                1,
+                jdbcTemplate.queryForObject("SELECT COUNT(*) FROM member_point_ledger", Integer.class));
     }
 
     @Test

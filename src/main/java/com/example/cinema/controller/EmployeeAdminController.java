@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.dao.DataAccessException;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,10 +16,10 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import com.example.cinema.service.EmployeeTodoService;
 import com.example.cinema.service.MemberLoyaltyService;
 import com.example.cinema.service.MemberNotificationService;
-import com.example.cinema.service.MemberOrderService;
 import com.example.cinema.service.MovieService;
 import com.example.cinema.service.EmployeeAdminService;
 import com.example.cinema.service.OperationsDashboardService;
+import com.example.cinema.service.OrderMaintenanceService;
 
 @Controller
 @RequestMapping("/employee/admin")
@@ -26,7 +27,7 @@ public class EmployeeAdminController {
 
     private final EmployeeAdminService employeeAdminService;
     private final MemberNotificationService memberNotificationService;
-    private final MemberOrderService memberOrderService;
+    private final OrderMaintenanceService orderMaintenanceService;
     private final MemberLoyaltyService memberLoyaltyService;
     private final EmployeeTodoService employeeTodoService;
     private final OperationsDashboardService operationsDashboardService;
@@ -35,14 +36,14 @@ public class EmployeeAdminController {
     public EmployeeAdminController(
             EmployeeAdminService employeeAdminService,
             MemberNotificationService memberNotificationService,
-            MemberOrderService memberOrderService,
+            OrderMaintenanceService orderMaintenanceService,
             MemberLoyaltyService memberLoyaltyService,
             EmployeeTodoService employeeTodoService,
             OperationsDashboardService operationsDashboardService,
             MovieService movieService) {
         this.employeeAdminService = employeeAdminService;
         this.memberNotificationService = memberNotificationService;
-        this.memberOrderService = memberOrderService;
+        this.orderMaintenanceService = orderMaintenanceService;
         this.memberLoyaltyService = memberLoyaltyService;
         this.employeeTodoService = employeeTodoService;
         this.operationsDashboardService = operationsDashboardService;
@@ -99,11 +100,13 @@ public class EmployeeAdminController {
     public String updateEmployeeRole(
             @RequestParam("nickname") String nickname,
             @RequestParam("roleCode") String roleCode,
+            Authentication authentication,
             RedirectAttributes redirectAttributes) {
         String safeNickname = nickname == null ? "" : nickname.trim();
         String safeRole = roleCode == null ? "" : roleCode.trim().toUpperCase();
         try {
-            boolean updated = employeeAdminService.updateEmployeeRole(safeNickname, safeRole);
+            String actorId = authentication == null ? "unknown" : authentication.getName();
+            boolean updated = employeeAdminService.updateEmployeeRole(safeNickname, safeRole, actorId);
             if (updated) {
                 redirectAttributes.addFlashAttribute("success",
                         "已更新 " + safeNickname + " 的角色為 " + safeRole + "。");
@@ -113,6 +116,8 @@ public class EmployeeAdminController {
             }
         } catch (IllegalArgumentException ex) {
             redirectAttributes.addFlashAttribute("error", ex.getMessage());
+        } catch (DataAccessException ex) {
+            redirectAttributes.addFlashAttribute("error", "角色更新失敗，請確認資料庫與稽核資料表狀態。");
         }
         return "redirect:/employee/admin/roles";
     }
@@ -143,7 +148,7 @@ public class EmployeeAdminController {
 
     @PostMapping("/tools/expire-orders")
     public String expirePendingOrders(RedirectAttributes redirectAttributes) {
-        memberOrderService.expireTimedOutPendingOrders();
+        orderMaintenanceService.expireTimedOutPendingOrders();
         redirectAttributes.addFlashAttribute("success", "已執行逾時訂單檢查。");
         return "redirect:/employee/admin/tools";
     }
@@ -151,7 +156,7 @@ public class EmployeeAdminController {
     @PostMapping("/tools/repair-order-status")
     public String repairOrderStatus(RedirectAttributes redirectAttributes) {
         try {
-            var summary = memberOrderService.repairOrderStatuses();
+            var summary = orderMaintenanceService.repairOrderStatuses();
             redirectAttributes.addFlashAttribute(
                     "success",
                     "訂單修復完成：PENDING→PAID " + summary.pendingToPaid()

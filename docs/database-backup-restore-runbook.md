@@ -73,6 +73,6 @@ CONFIRM_RESTORE=yes \
 - 至少每月一次「還原演練」到獨立測試資料庫。
 - 驗證項目：
   - 應用程式可啟動
-  - `/api/health` 為 `UP`
+  - `/live` 與 `/ready` 均為 `UP`
   - 會員登入、下單、付款、查詢可正常完成
 - 演練結果寫入 `docs/production-validation-checklist.md` 或內部維運紀錄。

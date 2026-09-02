@@ -10,9 +10,12 @@ import static org.mockito.Mockito.lenient;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.sql.Timestamp;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -191,6 +194,36 @@ class UserServiceTest {
     }
 
     @Test
+    void issueMemberPasswordResetToken_ShouldReturnRetriedTokenAfterCollision() {
+        when(userDao.findMemberByUsername(TEST_USERNAME)).thenReturn(Optional.of(testUser));
+        when(jdbcTemplate.queryForObject(
+                contains("SELECT COUNT(*) FROM member_password_reset_tokens"),
+                eq(Integer.class)))
+                .thenReturn(0);
+        List<String> attemptedTokens = new ArrayList<>();
+        lenient().doAnswer(invocation -> {
+                    String attempted = invocation.getArgument(1, String.class);
+                    attemptedTokens.add(attempted);
+                    if (attemptedTokens.size() == 1) {
+                        throw new DuplicateKeyException("token collision");
+                    }
+                    return 1;
+                })
+                .when(jdbcTemplate)
+                .update(
+                        startsWith("INSERT INTO member_password_reset_tokens"),
+                        anyString(),
+                        eq(USER_ID),
+                        any(Timestamp.class));
+
+        String returned = userService.issueMemberPasswordResetToken(TEST_USERNAME);
+
+        assertEquals(2, attemptedTokens.size());
+        assertNotEquals(attemptedTokens.get(0), attemptedTokens.get(1));
+        assertEquals(attemptedTokens.get(1), returned);
+    }
+
+    @Test
     void resetMemberPasswordWithToken_ShouldUpdatePassword() {
         when(userDao.findMemberByUsername(TEST_USERNAME)).thenReturn(Optional.of(testUser));
         when(jdbcTemplate.update(
@@ -236,6 +269,28 @@ class UserServiceTest {
                 UserRegistrationException.class,
                 () -> userService.changeMemberPassword(TEST_USERNAME, "wrong", "newPassword123"));
         assertTrue(ex.getMessage().contains("目前密碼不正確"));
+    }
+
+    @Test
+    void changeMemberPassword_ShouldRevokeAllActiveResetTokens() {
+        when(userDao.findMemberByUsername(TEST_USERNAME)).thenReturn(Optional.of(testUser));
+        when(passwordEncoder.matches("password123", ENCODED_PASSWORD)).thenReturn(true);
+        when(passwordEncoder.matches("newPassword123", ENCODED_PASSWORD)).thenReturn(false);
+        when(jdbcTemplate.queryForObject(
+                contains("SELECT COUNT(*) FROM member_password_reset_tokens"),
+                eq(Integer.class)))
+                .thenReturn(0);
+        when(jdbcTemplate.update(
+                eq("UPDATE members SET password = ? WHERE nickname = ?"),
+                anyString(),
+                eq(TEST_USERNAME)))
+                .thenReturn(1);
+
+        userService.changeMemberPassword(TEST_USERNAME, "password123", "newPassword123");
+
+        verify(jdbcTemplate).update(
+                contains("UPDATE member_password_reset_tokens SET used_at"),
+                eq(USER_ID));
     }
     
     // ensureBasicRole 已移除：此專案的 member 角色為隱含 MEMBER；employee 角色由 employee.role_id -> roles.code 決定。

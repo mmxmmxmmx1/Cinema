@@ -1,27 +1,8 @@
 <!DOCTYPE html>
 <html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
-<head>
-    <meta charset="UTF-8">
-    <title th:text="${title}">主管儀表板</title>
-    <style>
-        body { font-family: "Noto Sans TC", "Segoe UI", Arial, sans-serif; margin: 0; background: #0f1626; color: #f4f6ff; }
-        header { padding: 30px 44px; background: linear-gradient(135deg, #2a2f55, #1b2242); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); }
-        h1 { margin: 0; font-size: 26px; }
-        main { padding: 36px 44px; display: grid; gap: 20px; max-width: 1400px; margin: 0 auto; }
-        section { background: rgba(255, 255, 255, 0.05); border-radius: 16px; padding: 22px; border: 1px solid rgba(255, 255, 255, 0.08); }
-        .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
-        .kpi-card { background: rgba(10, 16, 30, 0.65); padding: 18px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.08); }
-        .kpi-card h3 { margin: 0 0 6px 0; font-size: 15px; color: #9ad0ff; }
-        .kpi-card p { margin: 0; font-size: 26px; font-weight: 600; }
-        a { color: #8ec7ff; text-decoration: none; }
-        a:hover { text-decoration: underline; }
-        button { background: #2f89ff; color: #fff; border: none; padding: 10px 24px; border-radius: 20px; cursor: pointer; }
-        button:hover { background: #4c9aff; }
-        .footer { display: flex; gap: 14px; align-items: center; }
-        form { margin: 0; }
-    </style>
+<head th:replace="~{fragments/layout :: head(${title}, '/css/backoffice.css')}">
 </head>
-<body>
+<body class="backoffice-page manager-dashboard-page">
 <header>
     <h1 th:text="${title}">很好睡電影院 主管儀表板</h1>
     <p th:text="${message}">查看營運概況、票務熱區與員工排班摘要。</p>

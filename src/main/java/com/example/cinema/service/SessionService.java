@@ -75,7 +75,7 @@ public class SessionService {
         if (lastActivity == null || timeout == null || timeout.isZero() || timeout.isNegative()) {
             return false;
         }
-        return lastActivity.plus(timeout).isBefore(AppClock.nowInstant());
+        return !lastActivity.plus(timeout).isAfter(AppClock.nowInstant());
     }
 
     public void resetAttempts(HttpSession session, Realm realm) {

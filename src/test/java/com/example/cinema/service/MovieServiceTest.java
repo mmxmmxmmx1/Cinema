@@ -4,16 +4,28 @@ import com.example.cinema.model.Movie;
 import com.example.cinema.model.SeatLayout;
 import com.example.cinema.model.Showtime;
 import com.example.cinema.model.ShowtimeDetails;
+import com.example.cinema.exception.ServiceUnavailableException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.DisplayName;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
 
 /**
  * MovieService 測試單元
@@ -30,6 +42,7 @@ class MovieServiceTest {
     @BeforeEach
     void setUp() {
         movieService = new MovieService();
+        movieService.setFallbackEnabled(true);
     }
 
     @Test
@@ -57,6 +70,19 @@ class MovieServiceTest {
         assertTrue(movie.isPresent(), "應該找到電影");
         assertEquals(movieId, movie.get().getId(), "電影 ID 應該匹配");
         assertEquals("貓砂:第二部", movie.get().getTitle(), "電影標題應該匹配");
+    }
+
+    @Test
+    @DisplayName("電影目錄快照應批次回傳指定電影且不可修改")
+    void shouldReturnImmutableMovieCatalogSnapshot() {
+        Map<String, Movie> snapshot = movieService.getMovieCatalogSnapshot(
+                List.of("mv-01", "mv-02", "mv-01", "mv-999"));
+
+        assertEquals(2, snapshot.size());
+        assertEquals("貓砂:第二部", snapshot.get("mv-01").getTitle());
+        assertEquals("貓本海默", snapshot.get("mv-02").getTitle());
+        assertThrows(UnsupportedOperationException.class,
+                () -> snapshot.put("mv-03", snapshot.get("mv-01")));
     }
 
     @Test
@@ -199,6 +225,73 @@ class MovieServiceTest {
         assertTrue(movieService.isBookingWarning(LocalTime.of(22, 40)));
         assertTrue(movieService.isBookingWarning(LocalTime.of(22, 44)));
         assertFalse(movieService.isBookingWarning(LocalTime.of(22, 45)));
+    }
+
+    @Test
+    @DisplayName("營運日排序應將凌晨場次排在晚間場次之後")
+    void shouldSortAfterMidnightShowtimeAfterEveningShowtime() {
+        assertTrue(
+                MovieService.operationalMinute(LocalTime.of(1, 0))
+                        > MovieService.operationalMinute(LocalTime.of(23, 0)));
+    }
+
+    @Test
+    @DisplayName("資料庫可用但電影全停用時不應讓內建目錄復活")
+    void shouldKeepCatalogEmptyWhenDatabaseQuerySucceedsWithNoEnabledMovies() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        when(jdbcTemplate.queryForList(anyString())).thenReturn(List.of());
+        movieService.setJdbcTemplate(jdbcTemplate);
+
+        assertTrue(movieService.getMovies().isEmpty());
+    }
+
+    @Test
+    @DisplayName("只有資料庫無法存取時才應退回內建電影目錄")
+    void shouldUseFallbackCatalogWhenDatabaseIsUnavailable() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        when(jdbcTemplate.queryForList(anyString()))
+                .thenThrow(new DataAccessResourceFailureException("database unavailable"));
+        movieService.setJdbcTemplate(jdbcTemplate);
+
+        assertEquals(10, movieService.getMovies().size());
+    }
+
+    @Test
+    @DisplayName("正式模式在資料庫不可用時不得回傳內建目錄")
+    void shouldFailClosedWhenDatabaseIsUnavailableInProductionMode() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        when(jdbcTemplate.queryForList(anyString()))
+                .thenThrow(new DataAccessResourceFailureException("database unavailable"));
+        movieService.setJdbcTemplate(jdbcTemplate);
+        movieService.setFallbackEnabled(false);
+
+        assertThrows(ServiceUnavailableException.class, movieService::getMovies);
+    }
+
+    @Test
+    @DisplayName("正式模式讀取座位失敗時不得假裝全部座位可選")
+    void shouldFailClosedWhenReservedSeatsCannotBeLoaded() {
+        String movieId = "mv-01";
+        String showtimeId = "mv-01-st1";
+        Showtime showtime = movieService.getShowtime(movieId, showtimeId).orElseThrow();
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        MovieService productionService = spy(movieService);
+        productionService.setJdbcTemplate(jdbcTemplate);
+        productionService.setFallbackEnabled(false);
+        doReturn(Optional.of(showtime)).when(productionService).getShowtime(movieId, showtimeId);
+        when(jdbcTemplate.queryForList(
+                contains("FROM member_tickets"),
+                eq(String.class),
+                any(),
+                any(),
+                any()))
+                .thenThrow(new DataAccessResourceFailureException("database unavailable"));
+
+        ServiceUnavailableException error = assertThrows(
+                ServiceUnavailableException.class,
+                () -> productionService.getSeatLayout(movieId, showtimeId));
+
+        assertTrue(error.getMessage().contains("座位狀態暫時無法讀取"));
     }
 
     @Test

@@ -14,8 +14,7 @@ public enum PaymentMode {
         try {
             return PaymentMode.valueOf(raw.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
-            return SUCCESS;
+            throw new IllegalArgumentException("不支援的付款模式：" + raw, ex);
         }
     }
 }
-

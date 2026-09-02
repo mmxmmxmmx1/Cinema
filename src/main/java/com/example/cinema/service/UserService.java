@@ -155,7 +155,7 @@ public class UserService {
             jdbcTemplate.update(
                     "UPDATE member_password_reset_tokens SET used_at = NOW() WHERE member_id = ? AND used_at IS NULL",
                     member.getId());
-            insertResetTokenWithRetry(member.getId(), token, expiresAt);
+            token = insertResetTokenWithRetry(member.getId(), token, expiresAt);
         } else {
             memberResetTokens.entrySet()
                     .removeIf(entry -> safeUsername.equalsIgnoreCase(entry.getValue().username()));
@@ -176,9 +176,11 @@ public class UserService {
         }
 
         cleanupExpiredResetTokens();
+        Long memberId = null;
         if (isResetTokenStoreEnabled()) {
             User member = userDao.findMemberByUsername(safeUsername)
                     .orElseThrow(() -> new UserRegistrationException("找不到會員帳號"));
+            memberId = member.getId();
             Long tokenMemberId = jdbcTemplate.query(
                     "SELECT member_id FROM member_password_reset_tokens " +
                             "WHERE token = ? AND used_at IS NULL AND expires_at >= NOW()",
@@ -205,6 +207,7 @@ public class UserService {
         }
 
         updateMemberPassword(safeUsername, newPassword);
+        revokeMemberResetTokens(memberId, safeUsername);
     }
 
     @Transactional
@@ -228,8 +231,7 @@ public class UserService {
         }
 
         updateMemberPassword(safeUsername, newPassword);
-        memberResetTokens.entrySet()
-                .removeIf(entry -> safeUsername.equalsIgnoreCase(entry.getValue().username()));
+        revokeMemberResetTokens(member.getId(), safeUsername);
     }
 
     private static String normalizeUsername(String username) {
@@ -304,7 +306,7 @@ public class UserService {
                 .removeIf(entry -> entry.getValue().expiresAt().isBefore(now));
     }
 
-    private void insertResetTokenWithRetry(long memberId, String token, Instant expiresAt) {
+    private String insertResetTokenWithRetry(long memberId, String token, Instant expiresAt) {
         final int maxAttempts = 3;
         String current = token;
         for (int i = 0; i < maxAttempts; i++) {
@@ -314,12 +316,23 @@ public class UserService {
                         current,
                         memberId,
                         java.sql.Timestamp.from(expiresAt));
-                return;
+                return current;
             } catch (DuplicateKeyException ex) {
                 current = generateResetToken();
             }
         }
         throw new UserRegistrationException("重設碼建立失敗，請稍後再試。");
+    }
+
+    private void revokeMemberResetTokens(Long memberId, String username) {
+        if (memberId != null && isResetTokenStoreEnabled()) {
+            jdbcTemplate.update(
+                    "UPDATE member_password_reset_tokens SET used_at = NOW() " +
+                            "WHERE member_id = ? AND used_at IS NULL",
+                    memberId);
+        }
+        memberResetTokens.entrySet()
+                .removeIf(entry -> username.equalsIgnoreCase(entry.getValue().username()));
     }
 
     private boolean isResetTokenStoreEnabled() {

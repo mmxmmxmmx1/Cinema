@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -38,5 +39,9 @@ public class AppClock {
 
     public static ZoneId zoneId() {
         return clock.getZone();
+    }
+
+    public static String format(Instant value, DateTimeFormatter formatter) {
+        return formatter.withZone(clock.getZone()).format(value);
     }
 }

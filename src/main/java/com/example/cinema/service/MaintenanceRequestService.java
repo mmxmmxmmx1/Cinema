@@ -106,30 +106,33 @@ public class MaintenanceRequestService {
         String safeAssignee = normalizeRequester(assignee);
         String safeNote = normalizeText(note, MAX_NOTE_LEN);
 
-        switch (next) {
+        int updated = switch (next) {
             case IN_PROGRESS -> jdbcTemplate.update(
                     "UPDATE maintenance_requests " +
                             "SET status = 'IN_PROGRESS', assignee = ?, started_at = COALESCE(started_at, NOW()) " +
-                            "WHERE id = ?",
-                    safeAssignee, requestId);
+                            "WHERE id = ? AND status = ?",
+                    safeAssignee, requestId, current.name());
             case RESOLVED -> jdbcTemplate.update(
                     "UPDATE maintenance_requests " +
                             "SET status = 'RESOLVED', assignee = ?, resolved_at = NOW(), resolution_note = ? " +
-                            "WHERE id = ?",
-                    safeAssignee, safeNote, requestId);
+                            "WHERE id = ? AND status = ?",
+                    safeAssignee, safeNote, requestId, current.name());
             case CLOSED -> jdbcTemplate.update(
                     "UPDATE maintenance_requests " +
                             "SET status = 'CLOSED', assignee = ?, closed_at = NOW(), closed_by = ?, " +
                             "resolution_note = CASE WHEN ? = '' THEN resolution_note ELSE ? END " +
-                            "WHERE id = ?",
-                    safeAssignee, safeOperator, safeNote, safeNote, requestId);
+                            "WHERE id = ? AND status = ?",
+                    safeAssignee, safeOperator, safeNote, safeNote, requestId, current.name());
             case CANCELLED -> jdbcTemplate.update(
                     "UPDATE maintenance_requests " +
                             "SET status = 'CANCELLED', assignee = ?, closed_at = NOW(), closed_by = ?, " +
                             "resolution_note = CASE WHEN ? = '' THEN resolution_note ELSE ? END " +
-                            "WHERE id = ?",
-                    safeAssignee, safeOperator, safeNote, safeNote, requestId);
+                            "WHERE id = ? AND status = ?",
+                    safeAssignee, safeOperator, safeNote, safeNote, requestId, current.name());
             default -> throw new IllegalArgumentException("不支援的狀態：" + next);
+        };
+        if (updated != 1) {
+            throw new IllegalStateException("維修申請狀態已被其他操作更新，請重新整理後再試。");
         }
     }
 

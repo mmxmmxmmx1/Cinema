@@ -2,7 +2,7 @@ package com.example.cinema.controller;
 
 import com.example.cinema.service.MemberLoyaltyService;
 import com.example.cinema.service.MemberNotificationService;
-import com.example.cinema.service.MemberOrderService;
+import com.example.cinema.service.MemberOrderQueryService;
 import com.example.cinema.service.SessionService.Realm;
 
 import jakarta.servlet.http.HttpSession;
@@ -21,17 +21,17 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 public class MemberHomeController {
 
     private final ObjectProvider<MemberLoyaltyService> memberLoyaltyServiceProvider;
-    private final ObjectProvider<MemberOrderService> memberOrderServiceProvider;
+    private final ObjectProvider<MemberOrderQueryService> memberOrderQueryServiceProvider;
     private final ObjectProvider<MemberNotificationService> memberNotificationServiceProvider;
     private final PageSessionSupport pageSessionSupport;
 
     public MemberHomeController(
             ObjectProvider<MemberLoyaltyService> memberLoyaltyServiceProvider,
-            ObjectProvider<MemberOrderService> memberOrderServiceProvider,
+            ObjectProvider<MemberOrderQueryService> memberOrderQueryServiceProvider,
             ObjectProvider<MemberNotificationService> memberNotificationServiceProvider,
             PageSessionSupport pageSessionSupport) {
         this.memberLoyaltyServiceProvider = memberLoyaltyServiceProvider;
-        this.memberOrderServiceProvider = memberOrderServiceProvider;
+        this.memberOrderQueryServiceProvider = memberOrderQueryServiceProvider;
         this.memberNotificationServiceProvider = memberNotificationServiceProvider;
         this.pageSessionSupport = pageSessionSupport;
     }
@@ -59,11 +59,11 @@ public class MemberHomeController {
             }
 
             try {
-                MemberOrderService memberOrderService = memberOrderServiceProvider.getIfAvailable();
-                if (memberOrderService != null) {
-                    model.addAttribute("activeOrders", memberOrderService.listActiveOrders(username, 5));
-                    model.addAttribute("historyOrders", memberOrderService.listHistoryOrders(username, 5));
-                    model.addAttribute("upcomingBookings", memberOrderService.listUpcomingBookings(username, 1));
+                MemberOrderQueryService orderQueryService = memberOrderQueryServiceProvider.getIfAvailable();
+                if (orderQueryService != null) {
+                    model.addAttribute("activeOrders", orderQueryService.listActiveOrders(username, 5));
+                    model.addAttribute("historyOrders", orderQueryService.listHistoryOrders(username, 5));
+                    model.addAttribute("upcomingBookings", orderQueryService.listUpcomingBookings(username, 1));
                 }
             } catch (Exception ex) {
                 model.addAttribute("orderLoadError", "訂單暫時無法顯示，請稍後再試。");
@@ -75,7 +75,6 @@ public class MemberHomeController {
                 MemberNotificationService notificationService = memberNotificationServiceProvider.getIfAvailable();
                 if (notificationService != null) {
                     model.addAttribute("recentNotifications", notificationService.listForMember(username, 5));
-                    model.addAttribute("unreadNotificationCount", notificationService.unreadCount(username));
                 }
             }
         } catch (Exception ex) {

@@ -1,26 +1,8 @@
 <!DOCTYPE html>
 <html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
-<head>
-    <meta charset="UTF-8">
-    <title th:text="${title}">IT 控制台</title>
-    <style>
-        body { font-family: "Noto Sans TC", "Segoe UI", Arial, sans-serif; margin: 0; background: #0e1725; color: #f4f6ff; }
-        header { padding: 30px 44px; background: linear-gradient(135deg, #21324f, #17243b); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); }
-        h1 { margin: 0; font-size: 26px; }
-        main { padding: 36px 44px; display: grid; gap: 20px; }
-        section { background: rgba(22, 32, 56, 0.75); border-radius: 16px; padding: 22px; border: 1px solid rgba(255, 255, 255, 0.08); }
-        .status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
-        .status-card { background: rgba(9, 15, 28, 0.65); padding: 18px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.08); }
-        .status-card h3 { margin: 0 0 6px 0; font-size: 15px; color: #8fb9ff; }
-        .status-card p { margin: 0; font-size: 26px; font-weight: 600; }
-        .log-view { background: rgba(0,0,0,0.35); padding: 16px; border-radius: 10px; font-family: "Fira Code", "Consolas", monospace; font-size: 13px; line-height: 1.6; color: #d3e0ff; max-height: 220px; overflow: auto; }
-        button { background: #2f89ff; color: #fff; border: none; padding: 10px 24px; border-radius: 20px; cursor: pointer; margin-top: 12px; }
-        button:hover { background: #4c9aff; }
-        a { color: #8ec7ff; text-decoration: none; }
-        a:hover { text-decoration: underline; }
-    </style>
+<head th:replace="~{fragments/layout :: head(${title}, '/css/backoffice.css')}">
 </head>
-<body>
+<body class="backoffice-page it-dashboard-page">
 <header>
     <h1 th:text="${title}">很好睡電影院 IT 控制台</h1>
     <p th:text="${message}">監控系統健康狀態與維護排程。</p>
@@ -30,8 +12,8 @@
         <h2>系統健康指標</h2>
         <div class="status-grid">
             <div class="status-card">
-                <h3>API 可用率</h3>
-                <p th:text="${(itMetrics != null ? itMetrics.apiAvailabilityPercent : 100) + '%'}">100%</p>
+                <h3>稽核事件成功率（24h）</h3>
+                <p th:text="${(itMetrics != null ? itMetrics.auditSuccessRatePercent : 100) + '%'}">100%</p>
             </div>
             <div class="status-card">
                 <h3>24h 事件數</h3>

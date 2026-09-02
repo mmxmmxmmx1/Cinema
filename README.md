@@ -9,6 +9,7 @@ Version: v1.0 Portfolio Release
 - Spring Boot：`3.5.15`（`pom.xml`）
 - Java：`17`
 - 資料庫：MySQL `8.0.x`（建議 `8.0.36+`）
+- 前端工具鏈：Node.js `20.19+`（CI 使用 Node 24）與 npm
 - 前端：Vue（本機靜態檔）+ Thymeleaf
 - 圖片素材：本機靜態資源 `src/main/resources/static/images`
 - 付款：預設 `mock`（可由環境變數覆寫）
@@ -21,11 +22,11 @@ Version: v1.0 Portfolio Release
 - 站內通知（預設保留 30 天）
 - 員工後台（每日待辦、影廳檢查表、維修申請）
 - 管理員功能（角色管理、場次管理：新增/更新/停用）
-- API 防刷限流 + Trace Id 錯誤追蹤
+- API 防刷限流（訂單、通知、註冊與密碼重設）+ Trace Id 錯誤追蹤
 
 ## 目前 Demo 素材
 
-README 內的圖片直接引用目前專案內的本機靜態素材，不再依賴外部 IMDb 或第三方海報連結。
+README 內的圖片直接引用目前專案內的本機靜態素材，不再依賴外部 IMDb 或第三方海報連結。10 組電影海報與輪播圖已轉為 WebP，整個靜態圖片目錄約 `2.75 MiB`。
 
 ### 品牌圖
 
@@ -35,19 +36,19 @@ README 內的圖片直接引用目前專案內的本機靜態素材，不再依�
 
 | ID | 電影名稱 | 直式海報 | 首頁輪播圖 | 說明 |
 |---|---|---|---|---|
-| `mv-01` | 貓砂:第二部 | <img src="src/main/resources/static/images/貓砂(1).png" width="80" alt="貓砂:第二部直式海報"> | <img src="src/main/resources/static/images/貓砂(2).png" width="160" alt="貓砂:第二部首頁輪播圖"> | 保羅貓崔迪與貓妮以及弗瑞曼貓人聯手,向毀滅他家族的陰謀者展開報復。 |
-| `mv-02` | 貓本海默 | <img src="src/main/resources/static/images/貓本海默(2).png" width="80" alt="貓本海默直式海報"> | <img src="src/main/resources/static/images/貓本海默(1).png" width="160" alt="貓本海默首頁輪播圖"> | 貓伯特貓本海默的一生,從他在原子彈研發中的角色,到他面臨的道德困境。 |
-| `mv-03` | 狗狗人:穿越新宇宙 | <img src="src/main/resources/static/images/狗狗人(1).png" width="80" alt="狗狗人:穿越新宇宙直式海報"> | <img src="src/main/resources/static/images/狗狗人(2).png" width="160" alt="狗狗人:穿越新宇宙首頁輪播圖"> | 狗爾斯摩拉斯再次穿越多重宇宙,與其他狗狗人並肩作戰。 |
-| `mv-04` | 星際貓攻隊3 | <img src="src/main/resources/static/images/星際貓攻隊3(1).png" width="80" alt="星際貓攻隊3直式海報"> | <img src="src/main/resources/static/images/星際貓攻隊3(2).png" width="160" alt="星際貓攻隊3首頁輪播圖"> | 貓爵與他的團隊踏上一場全新的冒險,面對來自宇宙的威脅。 |
-| `mv-05` | 狗比 | <img src="src/main/resources/static/images/狗比(1).png" width="80" alt="狗比直式海報"> | <img src="src/main/resources/static/images/狗比(2).png" width="160" alt="狗比首頁輪播圖"> | 狗比與肯踏上現實世界的旅程,發現真實生活的美好與挑戰。 |
-| `mv-06` | 不可能的任務-貓咪神算 | <img src="src/main/resources/static/images/不可能的任務-貓咪神算(1).png" width="80" alt="不可能的任務-貓咪神算直式海報"> | <img src="src/main/resources/static/images/不可能的任務-貓咪神算(2).png" width="160" alt="不可能的任務-貓咪神算首頁輪播圖"> | TICA 探員貓森韓特面對他職業生涯中最致命的任務。 |
-| `mv-07` | 捍衛狗狗4 | <img src="src/main/resources/static/images/捍衛狗狗4(2_3).png" width="80" alt="捍衛狗狗4直式海報"> | <img src="src/main/resources/static/images/捍衛狗狗4(16_9).png" width="160" alt="捍衛狗狗4首頁輪播圖"> | 約翰狗狗尋找擊敗高桌會的方法,以贏回他的自由。 |
-| `mv-08` | 貓貓俠 | <img src="src/main/resources/static/images/貓貓俠(1).png" width="80" alt="貓貓俠直式海報"> | <img src="src/main/resources/static/images/貓貓俠(2).png" width="160" alt="貓貓俠首頁輪播圖"> | 布魯斯貓恩在高譚市擔任蝙蝠俠的第二年,追蹤一名殘忍的連環殺手。 |
-| `mv-09` | 阿凡狗_誰之道 | <img src="src/main/resources/static/images/阿凡狗_誰之道(1).png" width="80" alt="阿凡狗_誰之道直式海報"> | <img src="src/main/resources/static/images/阿凡狗_誰之道(2).png" width="160" alt="阿凡狗_誰之道首頁輪播圖"> | 狗克蘇里與狗蒂莉在潘朵拉星球建立家庭,面對新的威脅。 |
-| `mv-10` | 黑貓-烏干達萬歲 | <img src="src/main/resources/static/images/黑貓-烏干達萬歲(1).png" width="80" alt="黑貓-烏干達萬歲直式海報"> | <img src="src/main/resources/static/images/黑貓-烏干達萬歲(2).png" width="160" alt="黑貓-烏干達萬歲首頁輪播圖"> | 烏干達王國的領袖們為了保護國家,與強大的海底王國對抗。 |
+| `mv-01` | 貓砂:第二部 | <img src="src/main/resources/static/images/貓砂-poster.webp" width="80" alt="貓砂:第二部直式海報"> | <img src="src/main/resources/static/images/貓砂-carousel.webp" width="160" alt="貓砂:第二部首頁輪播圖"> | 保羅貓崔迪與貓妮以及弗瑞曼貓人聯手,向毀滅他家族的陰謀者展開報復。 |
+| `mv-02` | 貓本海默 | <img src="src/main/resources/static/images/貓本海默-poster.webp" width="80" alt="貓本海默直式海報"> | <img src="src/main/resources/static/images/貓本海默-carousel.webp" width="160" alt="貓本海默首頁輪播圖"> | 貓伯特貓本海默的一生,從他在原子彈研發中的角色,到他面臨的道德困境。 |
+| `mv-03` | 狗狗人:穿越新宇宙 | <img src="src/main/resources/static/images/狗狗人-poster.webp" width="80" alt="狗狗人:穿越新宇宙直式海報"> | <img src="src/main/resources/static/images/狗狗人-carousel.webp" width="160" alt="狗狗人:穿越新宇宙首頁輪播圖"> | 狗爾斯摩拉斯再次穿越多重宇宙,與其他狗狗人並肩作戰。 |
+| `mv-04` | 星際貓攻隊3 | <img src="src/main/resources/static/images/星際貓攻隊3-poster.webp" width="80" alt="星際貓攻隊3直式海報"> | <img src="src/main/resources/static/images/星際貓攻隊3-carousel.webp" width="160" alt="星際貓攻隊3首頁輪播圖"> | 貓爵與他的團隊踏上一場全新的冒險,面對來自宇宙的威脅。 |
+| `mv-05` | 狗比 | <img src="src/main/resources/static/images/狗比-poster.webp" width="80" alt="狗比直式海報"> | <img src="src/main/resources/static/images/狗比-carousel.webp" width="160" alt="狗比首頁輪播圖"> | 狗比與肯踏上現實世界的旅程,發現真實生活的美好與挑戰。 |
+| `mv-06` | 不可能的任務-貓咪神算 | <img src="src/main/resources/static/images/不可能的任務-貓咪神算-poster.webp" width="80" alt="不可能的任務-貓咪神算直式海報"> | <img src="src/main/resources/static/images/不可能的任務-貓咪神算-carousel.webp" width="160" alt="不可能的任務-貓咪神算首頁輪播圖"> | TICA 探員貓森韓特面對他職業生涯中最致命的任務。 |
+| `mv-07` | 捍衛狗狗4 | <img src="src/main/resources/static/images/捍衛狗狗4-poster.webp" width="80" alt="捍衛狗狗4直式海報"> | <img src="src/main/resources/static/images/捍衛狗狗4-carousel.webp" width="160" alt="捍衛狗狗4首頁輪播圖"> | 約翰狗狗尋找擊敗高桌會的方法,以贏回他的自由。 |
+| `mv-08` | 貓貓俠 | <img src="src/main/resources/static/images/貓貓俠-poster.webp" width="80" alt="貓貓俠直式海報"> | <img src="src/main/resources/static/images/貓貓俠-carousel.webp" width="160" alt="貓貓俠首頁輪播圖"> | 布魯斯貓恩在高譚市擔任蝙蝠俠的第二年,追蹤一名殘忍的連環殺手。 |
+| `mv-09` | 阿凡狗_誰之道 | <img src="src/main/resources/static/images/阿凡狗_誰之道-poster.webp" width="80" alt="阿凡狗_誰之道直式海報"> | <img src="src/main/resources/static/images/阿凡狗_誰之道-carousel.webp" width="160" alt="阿凡狗_誰之道首頁輪播圖"> | 狗克蘇里與狗蒂莉在潘朵拉星球建立家庭,面對新的威脅。 |
+| `mv-10` | 黑貓-烏干達萬歲 | <img src="src/main/resources/static/images/黑貓-烏干達萬歲-poster.webp" width="80" alt="黑貓-烏干達萬歲直式海報"> | <img src="src/main/resources/static/images/黑貓-烏干達萬歲-carousel.webp" width="160" alt="黑貓-烏干達萬歲首頁輪播圖"> | 烏干達王國的領袖們為了保護國家,與強大的海底王國對抗。 |
 
 素材維護位置：
-- fallback catalog：`src/main/java/com/example/cinema/service/MovieService.java`
+- dev/test fallback catalog：`src/main/java/com/example/cinema/service/MovieService.java`（正式環境 DB 不可用時回傳 `503`，不使用內建資料）
 - DB 圖片對照：`src/main/resources/db/migration/R__movie_catalog_assets.sql`
 - 已套用資料庫的名稱/描述修正：`src/main/resources/db/migration/V29__...sql` 到 `V39__...sql`
 - 圖片檔：`src/main/resources/static/images`
@@ -102,13 +103,19 @@ Flyway Migration
 cp .env.example .env
 # 編輯 .env 內 DB 參數（必要）
 
-set -a; . ./.env; set +a
+# `.env` 是 properties 格式，DB_URL 含 `&`，不可直接 source。
+while IFS='=' read -r key value; do
+  case "$key" in ''|'#'*) continue ;; esac
+  export "$key=$value"
+done < .env
 mysql --connect-timeout=5 \
   -h 127.0.0.1 -P 3306 \
   -u "$DB_USERNAME" "-p$DB_PASSWORD" \
   -D cinema \
   -e "SELECT 1 AS ok;"
 ```
+
+Spring Boot 啟動時會透過 `spring.config.import` 直接讀取 `.env`；上述匯入只是供 `mysql` 命令使用。
 
 若上面 SQL 無法回傳 `ok=1`，先啟動/修復本機 MySQL，再執行應用程式。
 若在受限沙箱/遠端受管環境執行命令，也可能因環境禁止本機 TCP 連線而失敗（此時不代表 MySQL 一定故障）。
@@ -154,13 +161,21 @@ API 路徑：
 常用環境變數（範例：`.env.example`）：
 - `SPRING_PROFILES_ACTIVE`
 - `DB_URL` / `DB_USERNAME` / `DB_PASSWORD`
+- `DB_POOL_CONNECTION_TIMEOUT_MS`（預設 `5000`）
+- `DB_POOL_VALIDATION_TIMEOUT_MS`（預設 `3000`）
+- `DB_CONNECT_TIMEOUT_MS` / `DB_SOCKET_TIMEOUT_MS`（預設 `5000`）
 - `APP_TIME_ZONE`（預設 `Asia/Taipei`）
 - `APP_PAYMENT_PROVIDER`（prod 預設 `mock`）
+- `APP_PAYMENT_ALLOW_MODE_OVERRIDE`（prod 預設 `false`；只有 dev/test 顯示成功/失敗/逾時測試選項）
 - `APP_NOTIFICATION_PROVIDER`（prod 預設 `inapp`）
 - `APP_POINT_LOG_RETENTION_DAYS`（預設 `30`）
-- `APP_POINT_LOG_CLEANUP_MS`（預設 `3600000`）
 - `APP_SECURITY_CSRF_COOKIE_SECURE`（prod 預設 `true`）
 - `APP_SECURITY_CSRF_COOKIE_SAME_SITE`（預設 `Lax`）
+
+健康探針：
+- `/live`：只檢查 Java 程序是否可回應，不查詢資料庫。
+- `/ready`：檢查資料庫，DB 非 `UP` 時回傳 HTTP `503`。
+- `/api/health`：保留相容性，行為等同 `/ready`。
 
 Flyway migration 位置：
 - `src/main/resources/db/migration`
@@ -194,16 +209,26 @@ Flyway migration 位置：
 - 同一會員在同一場次最多 4 張（不同場次可分別購買）
 - 不提供電影院地區/地址資料，不提供地區清單 API
 - 下單即鎖位（預設 15 分鐘），逾時未付款自動釋放
+- 未登入選位時先保留 30 分鐘的瀏覽器結帳草稿，登入成功後返回原結帳頁並重新檢查座位
+- 付款失敗沿用同一筆 `FAILED` 訂單重試；訂單列表與明細可回到原訂單繼續付款，不建立第二筆訂單
+- 付款採兩段短資料庫交易；呼叫金流閘道期間不持有資料庫交易或訂單列鎖
+- 訂單狀態與副作用 outbox 在同一交易提交；通知或點數暫時失敗不回滾訂單，排程會以冪等事件鍵重試
+- 付款結果不明時記為 `UNKNOWN` 並禁止再次付款；取消後才收到成功結果則記為 `REQUIRES_REFUND` 等待對帳
+- `PENDING` 與 `FAILED` 都從建單時間起計算 15 分鐘
 - 開演前 30 分鐘內不可取消已付款訂單
 - 座位占用以「場次開始時間」為範圍，不影響下一場
+- 訂單保存建單時的放映時間快照，場次日後調整不會改寫歷史訂單
 - 密碼規則：至少 6 碼，且需同時包含英文與數字（不可含空白）
 
 ## 6. 會員功能
 
 - 點數累積：已付款訂單金額每 `10` 元累積 `1` 點
 - 點數兌換：`/member/points`
+- 點數帳本完整保留；頁面預設顯示最近 `30` 天，餘額以完整帳本重算
+- 兌換後若取消原付款訂單，允許產生並顯示負點數；負債期間不可兌換，後續回饋會優先抵扣
 - 我的訂單：`/member/orders`
 - 歷史訂單：會員專區「歷史訂單」區塊
+- 會員各頁共用導覽列；通知徽章會在標記已讀後重新計算
 
 ## 7. 員工與管理員功能
 
@@ -213,9 +238,13 @@ Flyway migration 位置：
   - 狀態流程：`OPEN -> IN_PROGRESS -> RESOLVED -> CLOSED`
   - 可轉 `CANCELLED`
 - 管理員角色管理：`/employee/admin/roles`
+- 管理員電影管理：`/employee/admin/movies`
+  - 可新增、編輯、上架及下架電影
+  - 電影仍有未來 `PENDING`、`FAILED`、`PAID` 訂單或鎖位時不可下架
 - 管理員場次管理：`/employee/admin/showtimes`
   - 可新增/更新場次
   - 可停用場次
+  - 已有未來訂單或鎖位的場次不可修改或停用
 
 ## 8. 測試
 
@@ -231,8 +260,8 @@ mvn clean test
 - 會跑一般單元與整合測試。
 - 基線測試使用 `test` profile + H2（`src/test/resources/application-test.properties`），不需要本機 MySQL。
 - 條件式測試（Playwright）若未開旗標會顯示 `skipped`（正常）。
-- 若看到 `Communications link failure`，表示本機 MySQL 未啟動或連線參數錯誤。
-- 若在受限沙箱/遠端受管環境跑測試，也可能是環境權限阻擋 socket，請回到本機終端機再驗證一次。
+- MySQL migration 整合測試若未開 `mysql.integration` 旗標也會顯示 `skipped`（正常）。
+- 基線測試若出現 `Communications link failure`，代表 `test` profile/H2 被外部環境設定覆蓋，應先清除該覆蓋。
 
 完整測試矩陣、分層清單與常見測試指令，請參考 `TEST_README.md`。
 
@@ -280,19 +309,50 @@ sudo apt-get install -y libicu74 libvpx9
 apt-cache search '^libicu|^libvpx'
 ```
 
+### 前端建置與測試
+
+瀏覽器使用的 `src/main/resources/static/js` 是生成成果；原始碼位於 `frontend/src`。Vue template 會在建置時預編譯，正式頁面只載入 runtime-only Vue，因此 CSP 不需要 `unsafe-eval`。
+
+```bash
+npm ci --ignore-scripts
+npm run build
+npm run check
+```
+
+`npm run check` 會依序執行 ESLint、Node 單元測試及生成檔同步檢查。修改 `frontend/src` 後必須先執行 `npm run build`，不可直接修改生成的靜態 JS。
+
+### 條件式測試（MySQL Migration）
+
+此測試會在指定 schema 套用所有 Flyway migration、執行 `validate`、確認重跑不會重複套用，並驗證訂單票券／配額外鍵。migration 會永久留在該 schema，請使用 CI 或其他可拋棄的測試資料庫：
+
+```bash
+MYSQL_TEST_URL='jdbc:mysql://127.0.0.1:3306/cinema_ci?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Taipei' \
+MYSQL_TEST_USERNAME='cinema_ci' \
+MYSQL_TEST_PASSWORD='your-test-password' \
+mvn -B -Djacoco.skip=true -Dmysql.integration=true \
+  -Dtest=MySqlMigrationIntegrationTest test
+```
+
 ## 9. CI
 
 GitHub Actions：`.github/workflows/ci.yml`
 
 - 觸發：push / pull request 到 `main` 或 `master`
+- `frontend` job：
+  - Node 24 + `npm ci --ignore-scripts`
+  - ESLint、Node 單元測試與 Vue 預編譯成果同步檢查
 - `test` job：
   - migration immutability 檢查
   - `mvn -B clean test`
   - 測試數量基線檢查（總數至少 50）
-- `browser-e2e` job（依賴 `test`）：
+- `browser-e2e` job（依賴 `test` 與 `frontend`）：
   - 編譯測試並建立 Playwright classpath
   - 安裝 Chromium（`install --with-deps chromium`）
   - 執行 `BrowserAuthE2EPlaywrightTest`
+- `mysql-migration` job（依賴 `test`）：
+  - 啟動隔離的 MySQL 8 service container
+  - 從空 schema 套用並驗證全部 Flyway migration
+  - 驗證票券／場次配額的訂單擁有者外鍵與連動刪除
 
 ## 10. Demo 資料重置
 

@@ -28,18 +28,14 @@ import com.example.cinema.service.EmployeeChecklistService;
 import com.example.cinema.service.EmployeeChecklistService.ChecklistEntryCommand;
 import com.example.cinema.service.EmployeeChecklistService.ChecklistEntryData;
 import com.example.cinema.service.EmployeeChecklistService.ChecklistHistoryData;
+import com.example.cinema.service.EmployeeChecklistService.ChecklistItemDefinition;
 import com.example.cinema.service.MovieService;
 
 @Controller
 @RequestMapping("/employee")
 public class EmployeeChecklistController {
 
-    private static final List<ChecklistItem> DEFAULT_ITEMS = List.of(
-            new ChecklistItem("SCREEN", "螢幕與投影"),
-            new ChecklistItem("AUDIO", "音響測試"),
-            new ChecklistItem("SEAT", "座椅與走道"),
-            new ChecklistItem("CLEAN", "清潔狀況"),
-            new ChecklistItem("SAFETY", "消防與緊急設備"));
+    private static final List<ChecklistItemDefinition> DEFAULT_ITEMS = EmployeeChecklistService.supportedItems();
 
     private final EmployeeChecklistService employeeChecklistService;
     private final MovieService movieService;
@@ -75,7 +71,7 @@ public class EmployeeChecklistController {
         List<ChecklistEntryVm> entries = new ArrayList<>();
 
         for (String auditorium : auditoriums) {
-            for (ChecklistItem item : DEFAULT_ITEMS) {
+            for (ChecklistItemDefinition item : DEFAULT_ITEMS) {
                 String key = key(auditorium, item.code());
                 ChecklistEntryData current = existing.getOrDefault(key, new ChecklistEntryData(
                         auditorium,
@@ -144,7 +140,14 @@ public class EmployeeChecklistController {
                             entry.isChecked(),
                             entry.getNote()))
                     .toList();
-            updatedRows = employeeChecklistService.saveChecklist(checkDate, operator, commands);
+            updatedRows = employeeChecklistService.saveChecklist(
+                    checkDate,
+                    operator,
+                    Set.copyOf(loadAuditoriums()),
+                    commands);
+        } catch (IllegalArgumentException ex) {
+            redirectAttributes.addFlashAttribute("error", "儲存失敗：檢查項目格式或代碼不合法。");
+            return "redirect:/employee/checklist?date=" + checkDate;
         } catch (DataAccessException ex) {
             redirectAttributes.addFlashAttribute("error", "儲存失敗：資料庫暫時不可用或資料表尚未建立。");
             return "redirect:/employee/checklist?date=" + checkDate;
@@ -216,9 +219,6 @@ public class EmployeeChecklistController {
 
     private static boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
-    }
-
-    private record ChecklistItem(String code, String label) {
     }
 
     public record ChecklistEntryVm(

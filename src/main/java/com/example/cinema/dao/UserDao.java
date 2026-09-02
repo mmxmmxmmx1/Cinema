@@ -138,6 +138,14 @@ public class UserDao {
         }
     }
 
+    public boolean lockMemberById(long memberId) {
+        List<Long> rows = jdbcTemplate.query(
+                "SELECT id FROM members WHERE id = ? FOR UPDATE",
+                (rs, rowNum) -> rs.getLong("id"),
+                memberId);
+        return !rows.isEmpty();
+    }
+
     /**
      * 只從 employee 表查詢用戶
      */

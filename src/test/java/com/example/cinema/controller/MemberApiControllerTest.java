@@ -3,9 +3,11 @@ package com.example.cinema.controller;
 import com.example.cinema.config.SecurityConfig;
 import com.example.cinema.dto.UpcomingBookingResponse;
 import com.example.cinema.exception.UserRegistrationException;
+import com.example.cinema.exception.RateLimitExceededException;
 import com.example.cinema.model.User.UserType;
 import com.example.cinema.service.MemberLoyaltyService;
-import com.example.cinema.service.MemberOrderService;
+import com.example.cinema.service.MemberOrderQueryService;
+import com.example.cinema.service.ApiRateLimitService;
 import com.example.cinema.service.SessionService;
 import com.example.cinema.service.SessionService.Realm;
 import com.example.cinema.service.UserService;
@@ -28,9 +30,15 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.time.Duration;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -52,9 +60,11 @@ class MemberApiControllerTest {
     @MockitoBean
     private MemberLoyaltyService memberLoyaltyService;
     @MockitoBean
-    private MemberOrderService memberOrderService;
+    private MemberOrderQueryService memberOrderQueryService;
     @MockitoBean
     private UserService userService;
+    @MockitoBean
+    private ApiRateLimitService apiRateLimitService;
 
     private MockHttpSession session;
 
@@ -121,7 +131,7 @@ class MemberApiControllerTest {
                         "N/A",
                         AuthorityUtils.createAuthorityList("ROLE_MEMBER"))));
         when(memberLoyaltyService.currentPoints(any())).thenReturn(360);
-        when(memberOrderService.listUpcomingBookings(any(), eq(5))).thenReturn(List.of(
+        when(memberOrderQueryService.listUpcomingBookings(any(), eq(5))).thenReturn(List.of(
                 new UpcomingBookingResponse(1L, "mv-01", "貓砂:第二部", "mv-01-st1", "1號廳", 2, null, "02/12 18:40")));
 
         // When & Then
@@ -215,6 +225,24 @@ class MemberApiControllerTest {
                 .andExpect(jsonPath("$.userId").value(99))
                 .andExpect(jsonPath("$.nickname").value("newmember"))
                 .andExpect(jsonPath("$.message").value("會員註冊成功"));
+    }
+
+    @Test
+    @DisplayName("公開會員註冊超過 IP 限制時應回傳 429")
+    @WithMockUser
+    void shouldRateLimitPublicRegistration() throws Exception {
+        doThrow(new RateLimitExceededException("操作過於頻繁，請稍後再試。"))
+                .when(apiRateLimitService)
+                .check(eq("member-register-ip"), anyString(), anyInt(), any(Duration.class));
+
+        mockMvc.perform(post("/api/auth/member/register")
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"nickname\":\"newmember\",\"password\":\"test123\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("RATE_LIMIT_EXCEEDED"));
+
+        verify(userService, never()).registerUser(anyString(), anyString(), any(), eq(false));
     }
 
     @Test

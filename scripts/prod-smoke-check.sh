@@ -3,18 +3,25 @@ set -euo pipefail
 
 BASE_URL="${APP_BASE_URL:-http://localhost:8080}"
 
-echo "[1/3] 檢查健康端點: ${BASE_URL}/api/health"
-health="$(curl -fsS "${BASE_URL}/api/health")"
-echo "${health}" | grep -q '"status":"UP"' || {
-  echo "FAIL: health.status 不是 UP"
-  exit 1
-}
-echo "${health}" | grep -q '"db":"UP"' || {
-  echo "FAIL: health.db 不是 UP"
+echo "[1/4] 檢查存活端點: ${BASE_URL}/live"
+liveness="$(curl -fsS "${BASE_URL}/live")"
+echo "${liveness}" | grep -q '"status":"UP"' || {
+  echo "FAIL: liveness.status 不是 UP"
   exit 1
 }
 
-echo "[2/3] 檢查電影清單: ${BASE_URL}/api/movies"
+echo "[2/4] 檢查就緒端點: ${BASE_URL}/ready"
+readiness="$(curl -fsS "${BASE_URL}/ready")"
+echo "${readiness}" | grep -q '"status":"UP"' || {
+  echo "FAIL: readiness.status 不是 UP"
+  exit 1
+}
+echo "${readiness}" | grep -q '"db":"UP"' || {
+  echo "FAIL: readiness.db 不是 UP"
+  exit 1
+}
+
+echo "[3/4] 檢查電影清單: ${BASE_URL}/api/movies"
 movies="$(curl -fsS "${BASE_URL}/api/movies")"
 movie_count="$(echo "${movies}" | grep -Eo '"id":"mv-[0-9]+"' | wc -l | tr -d ' ')"
 if [[ "${movie_count}" -lt 10 ]]; then
@@ -22,7 +29,7 @@ if [[ "${movie_count}" -lt 10 ]]; then
   exit 1
 fi
 
-echo "[3/3] 檢查輪播圖片欄位"
+echo "[4/4] 檢查輪播圖片欄位"
 echo "${movies}" | grep -q '"carouselImageUrl"' || {
   echo "FAIL: 電影資料缺少 carouselImageUrl"
   exit 1

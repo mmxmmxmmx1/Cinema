@@ -4,9 +4,13 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+
+import com.example.cinema.exception.ServiceUnavailableException;
 
 @Service
 public class OperationsDashboardService {
@@ -14,23 +18,42 @@ public class OperationsDashboardService {
     private final JdbcTemplate jdbcTemplate;
     private final int pendingTimeoutMinutes;
     private final int notificationRetentionDays;
+    private final boolean fallbackEnabled;
 
+    @Autowired
     public OperationsDashboardService(
             JdbcTemplate jdbcTemplate,
             @Value("${app.order.pending-timeout-minutes:15}") int pendingTimeoutMinutes,
-            @Value("${app.notification.retention-days:30}") int notificationRetentionDays) {
+            @Value("${app.notification.retention-days:30}") int notificationRetentionDays,
+            @Value("${app.data-access.fallback-enabled:false}") boolean fallbackEnabled) {
         this.jdbcTemplate = jdbcTemplate;
         this.pendingTimeoutMinutes = Math.max(1, pendingTimeoutMinutes);
         this.notificationRetentionDays = Math.max(1, notificationRetentionDays);
+        this.fallbackEnabled = fallbackEnabled;
+    }
+
+    OperationsDashboardService(
+            JdbcTemplate jdbcTemplate,
+            int pendingTimeoutMinutes,
+            int notificationRetentionDays) {
+        this(jdbcTemplate, pendingTimeoutMinutes, notificationRetentionDays, true);
     }
 
     public ManagerDashboardMetrics managerMetrics() {
         return new ManagerDashboardMetrics(
-                intQuery("SELECT COALESCE(ROUND(COUNT(*) / NULLIF((SELECT COUNT(*) FROM member_tickets), 0) * 100, 0), 0) " +
-                        "FROM member_orders WHERE status = 'PAID'"),
-                stringQuery("SELECT DATE_FORMAT(paid_at, '%H:%i') FROM member_orders " +
-                        "WHERE paid_at IS NOT NULL AND DATE(paid_at) = CURRENT_DATE " +
-                        "GROUP BY DATE_FORMAT(paid_at, '%H:%i') ORDER BY COUNT(*) DESC LIMIT 1", "--"),
+                intQuery("SELECT COALESCE(LEAST(100, ROUND(" +
+                        "(SELECT COUNT(*) FROM member_tickets mt " +
+                        "JOIN member_orders mo ON mo.id = mt.order_id " +
+                        "WHERE mo.status = 'PAID' AND DATE(mt.show_start_at) = CURRENT_DATE) / " +
+                        "NULLIF((SELECT COUNT(*) * 96 FROM movie_showtimes ms " +
+                        "JOIN movie_catalog mc ON mc.movie_id = ms.movie_id AND mc.enabled = 1 " +
+                        "LEFT JOIN showtime_overrides so ON so.movie_id = ms.movie_id AND so.showtime_id = ms.showtime_id " +
+                        "WHERE COALESCE(so.enabled, ms.enabled) = 1), 0) * 100, 0)), 0)"),
+                stringQuery("SELECT DATE_FORMAT(mt.show_start_at, '%H:%i') FROM member_tickets mt " +
+                        "JOIN member_orders mo ON mo.id = mt.order_id " +
+                        "WHERE mo.status = 'PAID' AND DATE(mt.show_start_at) = CURRENT_DATE " +
+                        "GROUP BY DATE_FORMAT(mt.show_start_at, '%H:%i') " +
+                        "ORDER BY COUNT(*) DESC, DATE_FORMAT(mt.show_start_at, '%H:%i') ASC LIMIT 1", "--"),
                 intQuery("SELECT COUNT(*) FROM maintenance_requests WHERE status IN ('OPEN','IN_PROGRESS')"),
                 intQuery("SELECT COUNT(*) FROM member_orders WHERE status = 'CANCELLED' AND DATE(cancelled_at) = CURRENT_DATE"),
                 intQuery("SELECT COUNT(*) FROM member_orders WHERE status = 'PAID' AND DATE(paid_at) = CURRENT_DATE"));
@@ -75,7 +98,7 @@ public class OperationsDashboardService {
 
     public CleanupSnapshot cleanupSnapshot() {
         int expiredPendingOrders = intQuery(
-                "SELECT COUNT(*) FROM member_orders WHERE status = 'PENDING' " +
+                "SELECT COUNT(*) FROM member_orders WHERE status IN ('PENDING', 'FAILED') " +
                         "AND created_at < DATE_SUB(NOW(), INTERVAL " + pendingTimeoutMinutes + " MINUTE)");
         int expiredNotifications = intQuery(
                 "SELECT COUNT(*) FROM notifications WHERE created_at < DATE_SUB(NOW(), INTERVAL " +
@@ -88,7 +111,10 @@ public class OperationsDashboardService {
             Integer value = jdbcTemplate.queryForObject(sql, Integer.class);
             return value == null ? 0 : value.intValue();
         } catch (DataAccessException ex) {
-            return 0;
+            if (fallbackEnabled) {
+                return 0;
+            }
+            throw unavailable(ex);
         }
     }
 
@@ -99,8 +125,13 @@ public class OperationsDashboardService {
                 return fallback;
             }
             return value;
-        } catch (DataAccessException ex) {
+        } catch (EmptyResultDataAccessException ex) {
             return fallback;
+        } catch (DataAccessException ex) {
+            if (fallbackEnabled) {
+                return fallback;
+            }
+            throw unavailable(ex);
         }
     }
 
@@ -108,8 +139,15 @@ public class OperationsDashboardService {
         try {
             return jdbcTemplate.queryForList(sql);
         } catch (DataAccessException ex) {
-            return List.of();
+            if (fallbackEnabled) {
+                return List.of();
+            }
+            throw unavailable(ex);
         }
+    }
+
+    private ServiceUnavailableException unavailable(DataAccessException cause) {
+        return new ServiceUnavailableException("營運指標資料暫時無法讀取。", cause);
     }
 
     public record ManagerDashboardMetrics(
@@ -121,7 +159,7 @@ public class OperationsDashboardService {
     }
 
     public record ItDashboardMetrics(
-            int apiAvailabilityPercent,
+            int auditSuccessRatePercent,
             int totalEvents24h,
             int failedEvents24h,
             int paymentFailed24h,

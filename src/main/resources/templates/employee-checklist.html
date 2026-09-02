@@ -1,46 +1,8 @@
 <!DOCTYPE html>
 <html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title th:text="${title}">更新影廳檢查表</title>
-    <style>
-        body { font-family: "Noto Sans TC", "Segoe UI", Arial, sans-serif; margin: 0; background: #0f1424; color: #f8f9ff; }
-        header { padding: 28px 38px; background: linear-gradient(135deg, #26304f, #1d263d); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25); }
-        h1 { margin: 0; font-size: 26px; }
-        p { margin: 8px 0 0; color: #cfe0ff; }
-        main { padding: 28px 38px; max-width: 1400px; margin: 0 auto; display: grid; gap: 16px; }
-        section { background: rgba(255, 255, 255, 0.04); border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.1); padding: 18px; }
-        table { width: 100%; border-collapse: collapse; }
-        th, td { padding: 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); text-align: left; vertical-align: middle; }
-        th { color: #9ad0ff; background: rgba(154, 208, 255, 0.08); font-weight: 700; }
-        input[type="text"] { width: 96%; max-width: 460px; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 6px; color: #fff; padding: 7px 9px; }
-        input[type="checkbox"] { width: 18px; height: 18px; }
-        .btn { background: #3b7ddd; color: #fff; border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 600; }
-        .btn:hover { background: #5390ff; }
-        .muted { color: #9ab0d1; font-size: 13px; }
-        .flash-ok { color: #b9ffda; }
-        .flash-err { color: #ffb1b1; }
-        a { color: #8ec7ff; text-decoration: none; }
-        a:hover { text-decoration: underline; }
-        .actions { display: flex; align-items: center; gap: 14px; margin-top: 12px; flex-wrap: wrap; }
-        .actions a.btn,
-        .actions a.btn:hover {
-            color: #fff;
-            text-decoration: none;
-        }
-        .btn-secondary { background: #4d5f8f; }
-        .btn-secondary:hover { background: #5d73ab; }
-        .date-filter-form {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            flex-wrap: wrap;
-        }
-        .date-input { max-width: 220px; }
-    </style>
+<head th:replace="~{fragments/layout :: head(${title}, '/css/backoffice.css')}">
 </head>
-<body>
+<body class="backoffice-page employee-checklist-page">
 <header>
     <h1 th:text="${title}">更新影廳檢查表</h1>
     <p th:text="${'檢查日期：' + checkDate + ' · 操作人員：' + operator}">檢查日期：2026-02-11 · 操作人員：emp01</p>

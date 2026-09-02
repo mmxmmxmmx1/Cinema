@@ -1,30 +1,8 @@
 <!DOCTYPE html>
 <html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title th:text="${title}">場次管理</title>
-    <style>
-        body { font-family: "Noto Sans TC", "Segoe UI", Arial, sans-serif; margin: 0; background: #0f1424; color: #f8f9ff; }
-        header { padding: 28px 36px; background: linear-gradient(135deg, #24325f, #1a2342); }
-        main { max-width: 1400px; margin: 0 auto; padding: 24px 36px; display: grid; gap: 16px; }
-        section { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 16px; }
-        label { display: block; margin: 8px 0 6px; color: #d7e5ff; }
-        input, select { width: 100%; max-width: 260px; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; color: #fff; padding: 8px 10px; }
-        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-        th, td { padding: 10px; border-bottom: 1px solid rgba(255,255,255,0.08); text-align: left; vertical-align: middle; }
-        th { color: #9ad0ff; }
-        .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
-        .row input, .row select { max-width: 200px; }
-        button { background: #3b7ddd; color: #fff; border: none; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
-        .danger { background: #ba4a4a; }
-        .ok { color: #b9ffda; }
-        .err { color: #ffb1b1; }
-        a { color: #8ec7ff; text-decoration: none; }
-        .section-title { margin-top: 0; }
-    </style>
+<head th:replace="~{fragments/layout :: head(${title}, '/css/backoffice.css')}">
 </head>
-<body>
+<body class="backoffice-page admin-showtimes-page">
 <header>
     <h1 th:text="${title}">場次管理</h1>
     <p>管理員可新增、調整、停用場次（showtime override）。</p>

@@ -3,7 +3,7 @@
 本專案目前有兩層：
 
 1. Spring Boot Web 層整合測試（快速基線）
-2. Playwright 真瀏覽器 E2E（登入/登出與深連結）
+2. Playwright 真瀏覽器 E2E（登入/登出、深連結與付款重試）
 
 ## 1) Web 層整合測試（快速基線）
 
@@ -14,7 +14,11 @@
   - 會員/員工權限隔離
   - 未登入導向與 API 存取拒絕
 - `HomeUiContractTest`
-  - 首頁 Hero/Carousel UI 合約（包含輪播張數與標語位置）
+  - 首頁 Hero/Carousel、共用 Thymeleaf fragment 與座位無障礙 UI 合約
+- `MemberOrderE2EIntegrationTest`
+  - 付款閘道執行時無資料庫交易
+  - 閘道例外寫入 `UNKNOWN` 並阻擋重試
+  - 正在付款的訂單不會被逾期排程釋位
 
 執行方式：
 
@@ -28,6 +32,12 @@ mvn -Dtest=MemberOrderWebE2EIntegrationTest,SecurityAccessIntegrationTest,HomeUi
   - 會員登入/登出
   - 員工登入/登出
   - 匿名使用者直接開啟 `movies/checkout/orders` 深連結導回首頁
+  - 匿名使用者選位後登入，返回原結帳頁且座位草稿仍存在
+  - 付款失敗後離開結帳頁，再由訂單列表回到原訂單付款；資料庫只有一筆訂單與兩次付款嘗試
+  - 手機座位圖只在自身容器捲動，帳號列不遮住內容
+  - 會員通知徽章在標記已讀後由 2 -> 1 -> 0
+  - 已售座位 disabled，座位 `aria-label` / `aria-pressed` 隨選取更新
+  - 輪播按下暫停後不再自動換頁，手機首屏可看到電影清單
 
 執行方式：
 
@@ -61,8 +71,4 @@ sudo apt-get install -y libicu74 libvpx9
 
 ## 後續擴充（可選）
 
-可在 `BrowserAuthE2EPlaywrightTest` 基礎上擴充：
-
-1. 新增 `e2e/` 測試專案。
-2. 在 CI 補完整 `playwright` job。
-3. 覆蓋多分頁、返回鍵、RWD 實際互動。
+可在 `BrowserAuthE2EPlaywrightTest` 基礎上增加正式金流 sandbox、退款對帳與多分頁付款競態；目前 CI 已有獨立 `browser-e2e` job。

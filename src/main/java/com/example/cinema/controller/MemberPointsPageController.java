@@ -20,8 +20,7 @@ import com.example.cinema.service.MemberLoyaltyService;
 @Controller
 public class MemberPointsPageController {
 
-    private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-            .withZone(AppClock.zoneId());
+    private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private final MemberLoyaltyService memberLoyaltyService;
 
@@ -42,7 +41,7 @@ public class MemberPointsPageController {
                     log.orderId(),
                     log.amount(),
                     log.points(),
-                    log.paidAt() == null ? "" : TS.format(log.paidAt()),
+                    log.paidAt() == null ? "" : AppClock.format(log.paidAt(), TS),
                     log.description())).toList());
         } catch (Exception ex) {
             model.addAttribute("points", 0);

@@ -59,25 +59,7 @@ public class SecurityConfig {
             "frame-ancestors 'self'",
             "form-action 'self'");
 
-    // The SPA uses Vue templates defined as strings in JS, which requires runtime compilation.
-    // Vue's runtime compiler relies on `new Function(...)` (blocked by CSP unless 'unsafe-eval' is allowed).
-    // Keep this scoped CSP relaxation only for the public SPA pages.
-    private static final String SPA_CSP = String.join("; ",
-            "default-src 'self'",
-            "img-src 'self' https: data:",
-            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-            "font-src 'self' https://fonts.gstatic.com data:",
-            "script-src 'self' 'unsafe-eval'",
-            "connect-src 'self'",
-            "object-src 'none'",
-            "base-uri 'self'",
-            "frame-ancestors 'self'",
-            "form-action 'self'");
-
     private static final String[] SPA_CLIENT_ROUTE_PATTERNS = { "/movies/**", "/checkout/**", "/orders/**" };
-    private static final String[] SPA_CLIENT_ROUTE_PREFIXES = { "/movies/", "/checkout/", "/orders/" };
-    private static final Set<String> SPA_CLIENT_ROUTE_EXACT_PATHS = Set.of("/", "/index.html", "/movies", "/checkout",
-            "/orders");
 
     private final UserDao userDao;
     private final SessionService sessionService;
@@ -181,7 +163,8 @@ public class SecurityConfig {
                         .requestMatchers("/employee/manager/**").access((authentication, context) -> {
                             return hasMinimumLevel(authentication.get(), 30);
                         })
-                        .requestMatchers("/employee/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/employee/admin/**").access((authentication, context) ->
+                                hasCurrentEmployeeRole(authentication.get(), "ADMIN"))
                         .requestMatchers("/employee/**").hasAnyRole("EMPLOYEE", "IT", "MANAGER", "ADMIN")
                         .anyRequest().authenticated())
                 .securityContext(context -> context
@@ -212,14 +195,10 @@ public class SecurityConfig {
                             String username = request.getParameter("username");
                             String clientIp = getClientIp(request);
 
-                            boolean exists = false;
-                            if (username != null && !username.isBlank()) {
-                                // Employee realm should only check the employee table to avoid mixing member accounts.
-                                exists = userDao.findEmployeeByUsername(username.trim()).isPresent();
-                            }
-
-                            String attemptKey = exists ? username : clientIp;
-                            var status = loginAttemptService.registerFailure(SessionService.Realm.EMPLOYEE, attemptKey);
+                            var status = registerLoginFailure(
+                                    SessionService.Realm.EMPLOYEE,
+                                    username,
+                                    clientIp);
                             HttpSession session = request.getSession(true);
                             sessionService.applyFailureFeedback(session, SessionService.Realm.EMPLOYEE, status);
                             response.sendRedirect("/employee/login?error");
@@ -235,6 +214,10 @@ public class SecurityConfig {
                                 HttpSession session = request.getSession(true);
                                 sessionService.applyFailureFeedback(session, SessionService.Realm.EMPLOYEE, ipStatus);
                                 SecurityContextHolder.clearContext();
+                                employeeSecurityContextRepository.saveContext(
+                                        SecurityContextHolder.createEmptyContext(), request, response);
+                                session.removeAttribute(EMPLOYEE_SECURITY_CONTEXT_KEY);
+                                sessionService.clearAuthentication(session, SessionService.Realm.EMPLOYEE);
                                 response.sendRedirect("/employee/login?error");
                                 return;
                             }
@@ -347,14 +330,10 @@ public class SecurityConfig {
                             String clientIp = getClientIp(request);
                             String returnTo = request.getParameter("returnTo");
 
-                            boolean exists = false;
-                            if (username != null && !username.isBlank()) {
-                                // Member realm should only check the member table to avoid mixing employee accounts.
-                                exists = userDao.findMemberByUsername(username.trim()).isPresent();
-                            }
-
-                            String attemptKey = exists ? username : clientIp;
-                            var status = loginAttemptService.registerFailure(SessionService.Realm.MEMBER, attemptKey);
+                            var status = registerLoginFailure(
+                                    SessionService.Realm.MEMBER,
+                                    username,
+                                    clientIp);
                             HttpSession session = request.getSession(true);
                             sessionService.applyFailureFeedback(session, SessionService.Realm.MEMBER, status);
                             response.sendRedirect(withReturnTo("/member/login?error", returnTo));
@@ -371,6 +350,10 @@ public class SecurityConfig {
                                 HttpSession session = request.getSession(true);
                                 sessionService.applyFailureFeedback(session, SessionService.Realm.MEMBER, ipStatus);
                                 SecurityContextHolder.clearContext();
+                                memberSecurityContextRepository.saveContext(
+                                        SecurityContextHolder.createEmptyContext(), request, response);
+                                session.removeAttribute(MEMBER_SECURITY_CONTEXT_KEY);
+                                sessionService.clearAuthentication(session, SessionService.Realm.MEMBER);
                                 response.sendRedirect(withReturnTo("/member/login?error", returnTo));
                                 return;
                             }
@@ -414,8 +397,12 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/auth/**").permitAll()
                 .requestMatchers("/api/csrf").permitAll()
                 .requestMatchers("/api/v1/csrf").permitAll()
-                .requestMatchers("/api/health").permitAll()
-                .requestMatchers("/api/v1/health").permitAll()
+                .requestMatchers(
+                        "/live", "/ready",
+                        "/api/live", "/api/ready", "/api/health",
+                        "/api/v1/live", "/api/v1/ready", "/api/v1/health")
+                .permitAll()
+                .requestMatchers("/api/member/summary", "/api/v1/member/summary").permitAll()
                 .requestMatchers("/api/guest/**", "/api/movies/**").permitAll()
                 .requestMatchers("/api/v1/guest/**", "/api/v1/movies/**").permitAll()
                 // SPA 深連結先放行到控制器層；其中 movies/checkout/orders 會在
@@ -430,9 +417,7 @@ public class SecurityConfig {
 
         http.headers(headers -> headers
                 .addHeaderWriter((request, response) -> {
-                    String path = request == null ? null : request.getRequestURI();
-                    String csp = isSpaClientRoute(path) ? SPA_CSP : STANDARD_CSP;
-                    response.setHeader("Content-Security-Policy", csp);
+                    response.setHeader("Content-Security-Policy", STANDARD_CSP);
                 })
                 .httpStrictTransportSecurity(hsts -> hsts
                         .includeSubDomains(true)
@@ -451,19 +436,33 @@ public class SecurityConfig {
         return (ip == null || ip.isBlank()) ? "unknown" : ip;
     }
 
-    private static boolean isSpaClientRoute(String path) {
-        if (path == null) {
-            return false;
+    private LoginAttemptService.LoginAttemptStatus registerLoginFailure(
+            SessionService.Realm realm,
+            String username,
+            String clientIp) {
+        LoginAttemptService.LoginAttemptStatus accountStatus = null;
+        if (username != null && !username.isBlank()) {
+            accountStatus = loginAttemptService.registerFailure(realm, username);
         }
-        if (SPA_CLIENT_ROUTE_EXACT_PATHS.contains(path)) {
-            return true;
+        LoginAttemptService.LoginAttemptStatus ipStatus = loginAttemptService.registerFailure(realm, clientIp);
+        return stricterStatus(accountStatus, ipStatus);
+    }
+
+    private static LoginAttemptService.LoginAttemptStatus stricterStatus(
+            LoginAttemptService.LoginAttemptStatus first,
+            LoginAttemptService.LoginAttemptStatus second) {
+        if (first == null) {
+            return second;
         }
-        for (String prefix : SPA_CLIENT_ROUTE_PREFIXES) {
-            if (path.startsWith(prefix)) {
-                return true;
-            }
+        if (second == null) {
+            return first;
         }
-        return false;
+        boolean locked = first.locked() || second.locked();
+        int remaining = Math.min(first.remainingAttempts(), second.remainingAttempts());
+        java.time.Duration duration = first.lockDuration().compareTo(second.lockDuration()) >= 0
+                ? first.lockDuration()
+                : second.lockDuration();
+        return new LoginAttemptService.LoginAttemptStatus(locked, remaining, duration);
     }
 
     private static String sanitizeReturnTo(String returnTo) {
@@ -584,6 +583,21 @@ public class SecurityConfig {
         if (watchlist != null && !watchlist.isEmpty()) {
             userService.mergeGuestWatchlistIntoUser(authentication.getName(), watchlist);
             session.removeAttribute(sessionService.guestWatchlistKey());
+        }
+    }
+
+    private org.springframework.security.authorization.AuthorizationDecision hasCurrentEmployeeRole(
+            Authentication authentication, String requiredRole) {
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return new org.springframework.security.authorization.AuthorizationDecision(false);
+        }
+        try {
+            User user = userDao.findEmployeeByUsername(authentication.getName()).orElse(null);
+            boolean granted = user != null && user.getRoles().stream()
+                    .anyMatch(role -> requiredRole.equalsIgnoreCase(role.getCode()));
+            return new org.springframework.security.authorization.AuthorizationDecision(granted);
+        } catch (Exception ex) {
+            return new org.springframework.security.authorization.AuthorizationDecision(false);
         }
     }
 

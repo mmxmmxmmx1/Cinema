@@ -6,11 +6,10 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -26,8 +25,6 @@ import com.example.cinema.model.User;
 
 @Service
 public class MemberLoyaltyService {
-    private static final Logger log = LoggerFactory.getLogger(MemberLoyaltyService.class);
-
     private static final int POINTS_PER_NTD = 10;
     private static final List<RewardOption> REWARD_OPTIONS = List.of(
             new RewardOption("POPCORN_S", "小爆米花兌換券", 50),
@@ -42,15 +39,10 @@ public class MemberLoyaltyService {
     public MemberLoyaltyService(
             JdbcTemplate jdbcTemplate,
             UserDao userDao,
-            @Value("${app.point-log.retention-days:30}") int pointLogRetentionDays,
-            @Value("${app.point-log.cleanup-ms:3600000}") long pointLogCleanupMs) {
+            @Value("${app.point-log.retention-days:30}") int pointLogRetentionDays) {
         this.jdbcTemplate = jdbcTemplate;
         this.userDao = userDao;
         this.pointLogRetentionDays = Math.max(1, pointLogRetentionDays);
-        if (pointLogCleanupMs < 60_000L) {
-            log.warn("app.point-log.cleanup-ms={} too small, effective cleanup is controlled by @Scheduled configuration.",
-                    pointLogCleanupMs);
-        }
     }
 
     public int currentPoints(String memberUsername) {
@@ -68,7 +60,7 @@ public class MemberLoyaltyService {
             // New members may not have a balance row yet; treat as 0 points.
             balance = 0;
         }
-        return Math.max(0, balance == null ? 0 : balance.intValue());
+        return balance == null ? 0 : balance.intValue();
     }
 
     public List<MemberPointLog> recentPointLogs(String memberUsername, int limit) {
@@ -108,16 +100,11 @@ public class MemberLoyaltyService {
             if (memberId == null) {
                 continue;
             }
-            int recalculated;
-            if (isPointLedgerEnabled()) {
-                Integer ledgerTotal = jdbcTemplate.queryForObject(
-                        "SELECT COALESCE(SUM(points_delta), 0) FROM member_point_ledger WHERE member_id = ?",
-                        Integer.class,
-                        memberId);
-                recalculated = Math.max(0, ledgerTotal == null ? 0 : ledgerTotal.intValue());
-            } else {
-                recalculated = legacyCurrentPoints(memberId.longValue());
-            }
+            Integer ledgerBalance = jdbcTemplate.queryForObject(
+                    "SELECT COALESCE(SUM(points_delta), 0) FROM member_point_ledger WHERE member_id = ?",
+                    Integer.class,
+                    memberId);
+            int recalculated = ledgerBalance == null ? 0 : ledgerBalance.intValue();
             jdbcTemplate.update(
                     "INSERT INTO member_point_balance (member_id, points_balance) VALUES (?, ?) " +
                             "ON DUPLICATE KEY UPDATE points_balance = VALUES(points_balance), updated_at = NOW()",
@@ -179,7 +166,7 @@ public class MemberLoyaltyService {
                     "SELECT points_balance FROM member_point_balance WHERE member_id = ?",
                     Integer.class,
                     member.getId());
-            return Math.max(0, updated == null ? 0 : updated.intValue());
+            return updated == null ? 0 : updated.intValue();
         }
 
         int available = currentPoints(memberUsername);
@@ -197,30 +184,39 @@ public class MemberLoyaltyService {
             ps.setString(5, "會員手動兌換");
             return ps;
         }, keyHolder);
-        return Math.max(0, available - reward.pointsCost());
+        return available - reward.pointsCost();
     }
 
     @Transactional
     public void awardPaidOrder(long memberId, long orderId, int totalAmount, Instant paidAt) {
-        if (!isPointLedgerEnabled() || memberId <= 0 || orderId <= 0 || totalAmount <= 0) {
+        if (memberId <= 0 || orderId <= 0 || totalAmount <= 0) {
             return;
         }
+        requirePointLedger();
         int points = Math.max(0, totalAmount / POINTS_PER_NTD);
         if (points <= 0) {
             return;
         }
         String eventKey = "ORDER_PAID:" + orderId;
-        int inserted = jdbcTemplate.update(
-                "INSERT IGNORE INTO member_point_ledger " +
-                        "(member_id, event_key, event_type, ref_order_id, amount, points_delta, description, happened_at) " +
-                        "VALUES (?, ?, 'ORDER_PAID', ?, ?, ?, ?, ?)",
-                memberId,
-                eventKey,
-                orderId,
-                totalAmount,
-                points,
-                "訂單 #" + orderId + " 付款回饋",
-                toTimestamp(paidAt));
+        int inserted;
+        try {
+            inserted = jdbcTemplate.update(
+                    "INSERT INTO member_point_ledger " +
+                            "(member_id, event_key, event_type, ref_order_id, amount, points_delta, description, happened_at) " +
+                            "VALUES (?, ?, 'ORDER_PAID', ?, ?, ?, ?, ?)",
+                    memberId,
+                    eventKey,
+                    orderId,
+                    totalAmount,
+                    points,
+                    "訂單 #" + orderId + " 付款回饋",
+                    toTimestamp(paidAt));
+        } catch (DuplicateKeyException ex) {
+            if (!pointEventExists(memberId, eventKey)) {
+                throw ex;
+            }
+            inserted = 0;
+        }
         if (inserted > 0) {
             incrementPointBalance(memberId, points);
         }
@@ -228,9 +224,10 @@ public class MemberLoyaltyService {
 
     @Transactional
     public void rollbackPaidOrder(long memberId, long orderId, int totalAmount, Instant happenedAt) {
-        if (!isPointLedgerEnabled() || memberId <= 0 || orderId <= 0 || totalAmount <= 0) {
+        if (memberId <= 0 || orderId <= 0 || totalAmount <= 0) {
             return;
         }
+        requirePointLedger();
         int points = Math.max(0, totalAmount / POINTS_PER_NTD);
         if (points <= 0) {
             return;
@@ -246,37 +243,27 @@ public class MemberLoyaltyService {
         }
 
         String eventKey = "ORDER_CANCELLED:" + orderId;
-        int inserted = jdbcTemplate.update(
-                "INSERT IGNORE INTO member_point_ledger " +
-                        "(member_id, event_key, event_type, ref_order_id, amount, points_delta, description, happened_at) " +
-                        "VALUES (?, ?, 'ORDER_CANCELLED', ?, ?, ?, ?, ?)",
-                memberId,
-                eventKey,
-                orderId,
-                -totalAmount,
-                -points,
-                "訂單 #" + orderId + " 取消，回滾點數",
-                toTimestamp(happenedAt));
+        int inserted;
+        try {
+            inserted = jdbcTemplate.update(
+                    "INSERT INTO member_point_ledger " +
+                            "(member_id, event_key, event_type, ref_order_id, amount, points_delta, description, happened_at) " +
+                            "VALUES (?, ?, 'ORDER_CANCELLED', ?, ?, ?, ?, ?)",
+                    memberId,
+                    eventKey,
+                    orderId,
+                    -totalAmount,
+                    -points,
+                    "訂單 #" + orderId + " 取消，回滾點數",
+                    toTimestamp(happenedAt));
+        } catch (DuplicateKeyException ex) {
+            if (!pointEventExists(memberId, eventKey)) {
+                throw ex;
+            }
+            inserted = 0;
+        }
         if (inserted > 0) {
             incrementPointBalance(memberId, -points);
-        }
-    }
-
-    @Scheduled(fixedDelayString = "${app.point-log.cleanup-ms:3600000}")
-    public void purgeExpiredPointLogs() {
-        if (!isPointLedgerEnabled()) {
-            return;
-        }
-        Timestamp cutoff = Timestamp.from(pointLogCutoff());
-        try {
-            int deleted = jdbcTemplate.update(
-                    "DELETE FROM member_point_ledger WHERE happened_at < ?",
-                    cutoff);
-            if (deleted > 0) {
-                log.info("Purged {} expired point logs older than {} day(s).", deleted, pointLogRetentionDays);
-            }
-        } catch (DataAccessException ex) {
-            log.debug("Skip point-log cleanup sweep: {}", ex.getMessage());
         }
     }
 
@@ -323,7 +310,7 @@ public class MemberLoyaltyService {
         }
         int earnedPoints = (totalAmount == null ? 0 : totalAmount.intValue()) / POINTS_PER_NTD;
         int spentPoints = spent == null ? 0 : spent.intValue();
-        return Math.max(0, earnedPoints - spentPoints);
+        return earnedPoints - spentPoints;
     }
 
     private List<Map<String, Object>> legacyPointLogs(long memberId, Timestamp cutoff, int safeLimit) {
@@ -355,6 +342,21 @@ public class MemberLoyaltyService {
                         "ON DUPLICATE KEY UPDATE points_balance = points_balance + VALUES(points_balance)",
                 memberId,
                 delta);
+    }
+
+    private void requirePointLedger() {
+        if (!isPointLedgerEnabled()) {
+            throw new DataAccessResourceFailureException("會員點數帳本暫時無法使用");
+        }
+    }
+
+    private boolean pointEventExists(long memberId, String eventKey) {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM member_point_ledger WHERE member_id = ? AND event_key = ?",
+                Integer.class,
+                memberId,
+                eventKey);
+        return count != null && count.intValue() > 0;
     }
 
     private boolean isPointLedgerEnabled() {

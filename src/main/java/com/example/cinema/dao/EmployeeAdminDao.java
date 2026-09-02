@@ -2,6 +2,7 @@ package com.example.cinema.dao;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -80,19 +81,51 @@ public class EmployeeAdminDao {
                         "ORDER BY r.level DESC, e.nickname ASC");
     }
 
-    public int updateEmployeeRole(String nickname, String roleCode) {
+    public Optional<Long> findRoleId(String roleCode) {
+        List<Long> rows = jdbcTemplate.query(
+                "SELECT id FROM roles WHERE code = ?",
+                (rs, rowNum) -> rs.getLong("id"),
+                roleCode);
+        return rows.stream().findFirst();
+    }
+
+    public Optional<Long> lockRoleId(String roleCode) {
+        List<Long> rows = jdbcTemplate.query(
+                "SELECT id FROM roles WHERE code = ? FOR UPDATE",
+                (rs, rowNum) -> rs.getLong("id"),
+                roleCode);
+        return rows.stream().findFirst();
+    }
+
+    public Optional<String> findEmployeeRoleForUpdate(String nickname) {
+        List<String> rows = jdbcTemplate.query(
+                "SELECT r.code FROM employee e JOIN roles r ON r.id = e.role_id " +
+                        "WHERE e.nickname = ? FOR UPDATE",
+                (rs, rowNum) -> rs.getString("code"),
+                nickname);
+        return rows.stream().findFirst();
+    }
+
+    public int countEmployeesByRole(String roleCode) {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM employee e JOIN roles r ON r.id = e.role_id WHERE r.code = ?",
+                Integer.class,
+                roleCode);
+        return count == null ? 0 : count.intValue();
+    }
+
+    public int updateEmployeeRole(String nickname, long roleId) {
         return jdbcTemplate.update(
-                "UPDATE employee " +
-                        "SET role_id = (SELECT id FROM roles WHERE code = ? LIMIT 1) " +
-                        "WHERE nickname = ?",
-                roleCode,
+                "UPDATE employee SET role_id = ? WHERE nickname = ?",
+                roleId,
                 nickname);
     }
 
-    public void insertRoleUpdateAudit(String nickname, String roleCode) {
+    public void insertRoleUpdateAudit(String actorId, String nickname, String roleCode) {
         jdbcTemplate.update(
                 "INSERT INTO audit_logs (actor_type, actor_id, action, target_type, target_id, result, detail) " +
-                        "VALUES ('EMPLOYEE', 'admin', 'EMPLOYEE_ROLE_UPDATE', 'EMPLOYEE', ?, 'SUCCESS', ?)",
+                        "VALUES ('EMPLOYEE', ?, 'EMPLOYEE_ROLE_UPDATE', 'EMPLOYEE', ?, 'SUCCESS', ?)",
+                actorId,
                 nickname,
                 "role=" + roleCode);
     }

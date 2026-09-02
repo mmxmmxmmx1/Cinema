@@ -2,6 +2,7 @@ package com.example.cinema.controller;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -19,13 +20,16 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.AuthorityUtils;
 
 import com.example.cinema.service.EmployeeAdminService;
 import com.example.cinema.service.EmployeeTodoService;
 import com.example.cinema.service.MemberLoyaltyService;
 import com.example.cinema.service.MemberNotificationService;
-import com.example.cinema.service.MemberOrderService;
 import com.example.cinema.service.MovieService;
+import com.example.cinema.service.OrderMaintenanceService;
+import com.example.cinema.service.OrderRepairSummary;
 import com.example.cinema.service.OperationsDashboardService;
 
 @WebMvcTest(EmployeeAdminController.class)
@@ -43,7 +47,7 @@ class EmployeeAdminControllerTest {
     private MemberNotificationService memberNotificationService;
 
     @MockitoBean
-    private MemberOrderService memberOrderService;
+    private OrderMaintenanceService orderMaintenanceService;
 
     @MockitoBean
     private MemberLoyaltyService memberLoyaltyService;
@@ -72,8 +76,8 @@ class EmployeeAdminControllerTest {
     @Test
     @DisplayName("POST /employee/admin/tools/repair-order-status 應執行修復並回傳成功訊息")
     void shouldRepairOrderStatus() throws Exception {
-        when(memberOrderService.repairOrderStatuses())
-                .thenReturn(new MemberOrderService.OrderRepairSummary(1, 2, 3, 4));
+        when(orderMaintenanceService.repairOrderStatuses())
+                .thenReturn(new OrderRepairSummary(1, 2, 3, 4));
 
         mockMvc.perform(post("/employee/admin/tools/repair-order-status").with(csrf()))
                 .andExpect(status().is3xxRedirection())
@@ -115,5 +119,25 @@ class EmployeeAdminControllerTest {
                 .andExpect(status().is3xxRedirection())
                 .andExpect(view().name("redirect:/employee/admin/tools"))
                 .andExpect(flash().attributeExists("success"));
+    }
+
+    @Test
+    @DisplayName("角色變更應把目前登入管理員傳入稽核流程")
+    void shouldPassAuthenticatedAdminToRoleAudit() throws Exception {
+        when(employeeAdminService.updateEmployeeRole("emp01", "IT", "admin01")).thenReturn(true);
+
+        mockMvc.perform(post("/employee/admin/roles")
+                        .principal(new UsernamePasswordAuthenticationToken(
+                                "admin01",
+                                "N/A",
+                                AuthorityUtils.createAuthorityList("ROLE_ADMIN")))
+                        .with(csrf())
+                        .param("nickname", "emp01")
+                        .param("roleCode", "it"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(view().name("redirect:/employee/admin/roles"))
+                .andExpect(flash().attributeExists("success"));
+
+        verify(employeeAdminService).updateEmployeeRole("emp01", "IT", "admin01");
     }
 }

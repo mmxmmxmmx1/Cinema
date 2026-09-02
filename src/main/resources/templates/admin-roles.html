@@ -1,32 +1,8 @@
 <!DOCTYPE html>
 <html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title th:text="${title}">管理員：角色管理</title>
-    <style>
-        body { font-family: "Noto Sans TC", "Segoe UI", Arial, sans-serif; margin: 0; background: #0f1626; color: #f4f6ff; }
-        header { padding: 30px 44px; background: linear-gradient(135deg, #2d3c68, #1c2642); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); }
-        h1 { margin: 0; font-size: 26px; }
-        main { padding: 36px 44px; display: grid; gap: 18px; max-width: 1400px; margin: 0 auto; }
-        section { background: rgba(255, 255, 255, 0.05); border-radius: 16px; padding: 22px; border: 1px solid rgba(255, 255, 255, 0.08); }
-        table { width: 100%; border-collapse: collapse; margin-top: 12px; }
-        th, td { padding: 10px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); text-align: left; }
-        th { color: #9ad0ff; font-weight: 600; }
-        .notice { padding: 12px 14px; border-radius: 12px; font-size: 14px; }
-        .success { background: rgba(99, 230, 190, 0.12); border: 1px solid rgba(99, 230, 190, 0.4); color: #c8fff0; }
-        .error { background: rgba(255, 107, 107, 0.14); border: 1px solid rgba(255, 107, 107, 0.4); color: #ffd7d7; }
-        form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: end; }
-        label { display: grid; gap: 8px; font-size: 14px; }
-        select { padding: 12px 12px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.05); color: #fff; font-size: 14px; outline: none; }
-        button { padding: 12px 18px; border: none; border-radius: 14px; background: linear-gradient(135deg, #2f89ff, #4c9aff); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }
-        button:hover { filter: brightness(1.05); }
-        a { color: #8ec7ff; text-decoration: none; }
-        a:hover { text-decoration: underline; }
-        .footer { display: flex; gap: 14px; align-items: center; }
-    </style>
+<head th:replace="~{fragments/layout :: head(${title}, '/css/backoffice.css')}">
 </head>
-<body>
+<body class="backoffice-page admin-roles-page">
 <header>
     <h1 th:text="${title}">管理員：角色管理</h1>
     <p>用於 demo：快速切換員工角色（EMPLOYEE / IT / MANAGER / ADMIN）。</p>
@@ -85,4 +61,3 @@
 </main>
 </body>
 </html>
-

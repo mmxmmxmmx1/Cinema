@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>會員共用元件</title>
+</head>
+<body>
+<nav th:fragment="navigation(activePath, unreadCount)" class="member-nav" aria-label="會員專區導覽">
+    <div class="member-nav-links">
+        <a href="/member"
+           th:classappend="${activePath == '/member'} ? ' is-active' : ''"
+           th:attr="aria-current=${activePath == '/member' ? 'page' : null}">總覽</a>
+        <a href="/member/orders"
+           th:classappend="${#strings.startsWith(activePath, '/member/orders')} ? ' is-active' : ''"
+           th:attr="aria-current=${#strings.startsWith(activePath, '/member/orders') ? 'page' : null}">我的訂單</a>
+        <a href="/member/points"
+           th:classappend="${activePath == '/member/points'} ? ' is-active' : ''"
+           th:attr="aria-current=${activePath == '/member/points' ? 'page' : null}">點數</a>
+        <a href="/member/notifications"
+           th:classappend="${activePath == '/member/notifications'} ? ' is-active' : ''"
+           th:attr="aria-current=${activePath == '/member/notifications' ? 'page' : null}">
+            通知
+            <span th:if="${unreadCount != null && unreadCount > 0}"
+                  class="member-nav-badge"
+                  th:text="${unreadCount > 99 ? '99+' : unreadCount}"
+                  th:attr="aria-label=${'尚有 ' + unreadCount + ' 則未讀通知'}">1</span>
+        </a>
+        <a href="/member/password/change"
+           th:classappend="${activePath == '/member/password/change'} ? ' is-active' : ''"
+           th:attr="aria-current=${activePath == '/member/password/change' ? 'page' : null}">修改密碼</a>
+        <a href="/">購票首頁</a>
+    </div>
+    <form method="post" action="/member/logout" class="member-nav-logout">
+        <input type="hidden"
+               th:name="${_csrf != null ? _csrf.parameterName : '_csrf'}"
+               th:value="${_csrf != null ? _csrf.token : ''}">
+        <button type="submit" class="member-nav-logout-button">登出會員</button>
+    </form>
+</nav>
+
+<th:block th:fragment="flash">
+    <div th:if="${success}" class="member-flash success" role="status" aria-live="polite" th:text="${success}">操作成功</div>
+    <div th:if="${error}" class="member-flash error" role="alert" aria-live="assertive" th:text="${error}">操作失敗</div>
+</th:block>
+
+<th:block th:fragment="session-support">
+    <form id="member-auto-logout" method="post" action="/member/logout" hidden>
+        <input type="hidden"
+               th:name="${_csrf != null ? _csrf.parameterName : '_csrf'}"
+               th:value="${_csrf != null ? _csrf.token : ''}">
+    </form>
+    <script defer src="/js/modules/legacy-pages.js?v=20260830-01"></script>
+</th:block>
+</body>
+</html>

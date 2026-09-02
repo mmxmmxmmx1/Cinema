@@ -1,6 +1,6 @@
 # 電影院系統測試文檔
 
-最後修改日期：`2026-02-28`
+最後修改日期：`2026-09-01`
 
 ## 1. 文件定位
 
@@ -39,6 +39,11 @@ echo "$total_tests"
 - `LoginAttemptServiceTest`
 - `ApiRateLimitServiceTest`
 - `UserServiceTest`
+- `EmployeeAdminServiceTest`
+- `MaintenanceRequestServiceTest`
+- `OperationsDashboardServiceTest`
+- `OrderStateParsingTest`
+- `AppClockTest`
 
 ### 3.2 控制器層
 
@@ -49,6 +54,8 @@ echo "$total_tests"
 - `EmployeeAdminControllerTest`
 - `EmployeeShowtimeAdminControllerTest`
 - `EmployeeMovieAdminControllerTest`
+- `SystemHealthControllerTest`
+- `ApiExceptionHandlerTest`
 
 ### 3.3 整合層
 
@@ -57,9 +64,21 @@ echo "$total_tests"
 - `MemberOrderWebE2EIntegrationTest`
 - `OperationsWorkflowIntegrationTest`
 - `SecurityAccessIntegrationTest`
+- `SecurityRealmIntegrationTest`
 - `ShowtimeAdminIntegrationTest`
 - `HomeUiContractTest`
 - `BrowserAuthE2EPlaywrightTest`（條件式啟用）
+
+`BrowserAuthE2EPlaywrightTest` 包含真實 Chromium 付款重試、會員未讀徽章、座位 ARIA/disabled、輪播暫停與手機首屏配置。
+
+`MemberOrderE2EIntegrationTest` 也驗證逾期排程每次只處理最舊 100 筆、付款閘道不在 DB 交易內、`UNKNOWN` 結果阻擋重複扣款；`HomeUiContractTest` 會檢查 20 張電影圖片、共用 Thymeleaf fragment 與前端無障礙合約。
+
+### 3.4 前端層
+
+- `npm run lint`：ESLint 檢查 `frontend/src`、build script 與 Node tests
+- `npm test`：Vue template 預編譯與安全錯誤渲染單元測試
+- `npm run build:check`：確認已提交的 Spring Boot 靜態 JS 與 `frontend/src` 完全同步
+- `npm run check`：依序執行上述三項
 
 ## 4. 執行測試
 
@@ -166,11 +185,32 @@ CI 另有 `browser-e2e` job：
 - 安裝 Playwright Chromium
 - 執行 `BrowserAuthE2EPlaywrightTest`
 
+CI 另有 `frontend` job：
+- 使用 Node 24 執行 `npm ci --ignore-scripts`
+- 執行 ESLint、Node 單元測試與 build freshness check
+- `browser-e2e` 必須等 `frontend` 與 Maven `test` 都成功才執行
+
+CI 另有 `mysql-migration` job：
+- 啟動隔離的 MySQL 8 service container
+- 執行 `MySqlMigrationIntegrationTest`
+- 從空 schema 套用所有 Flyway migration、執行 validate，並確認第二次 migrate 為 0 筆
+- 驗證票券／場次配額不能錯掛到其他會員，刪除訂單時會連動清除
+
+本機只跑這項測試時，必須提供可拋棄的 MySQL schema；測試資料會回滾，但 Flyway migration 會保留：
+
+```bash
+MYSQL_TEST_URL='jdbc:mysql://127.0.0.1:3306/cinema_ci?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Taipei' \
+MYSQL_TEST_USERNAME='cinema_ci' \
+MYSQL_TEST_PASSWORD='your-test-password' \
+mvn -B -Djacoco.skip=true -Dmysql.integration=true \
+  -Dtest=MySqlMigrationIntegrationTest test
+```
+
 ## 7. 常見問題
 
 ### Q1：為什麼 `mvn clean test` 不需要本機 MySQL？
 
-A：測試 profile 使用 H2 in-memory（`src/test/resources/application-test.properties`），不是走你本機 MySQL。
+A：基線測試 profile 使用 H2 in-memory（`src/test/resources/application-test.properties`），不是走你本機 MySQL。真實 MySQL migration 由條件式 `MySqlMigrationIntegrationTest` 與 CI 的 `mysql-migration` job 另外負責。
 
 ### Q2：看到 `Communications link failure` 代表什麼？
 

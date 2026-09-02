@@ -14,6 +14,9 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.example.cinema.config.AppClock;
 import com.example.cinema.exception.RateLimitExceededException;
@@ -26,33 +29,50 @@ public class ApiRateLimitService {
 
     private final Map<String, ArrayDeque<Instant>> buckets = new ConcurrentHashMap<>();
     private volatile JdbcTemplate jdbcTemplate;
+    private volatile TransactionTemplate dbTransaction;
     private volatile Boolean dbTableAvailable;
 
     @Autowired(required = false)
-    void setJdbcTemplate(JdbcTemplate jdbcTemplate) {
+    void configurePersistence(JdbcTemplate jdbcTemplate, PlatformTransactionManager transactionManager) {
         this.jdbcTemplate = jdbcTemplate;
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        transaction.setTimeout(5);
+        this.dbTransaction = transaction;
     }
 
     public void check(String action, String subject, int limitPerWindow, Duration window) {
         if (limitPerWindow <= 0 || window == null || window.isNegative() || window.isZero()) {
             return;
         }
-        String safeAction = (action == null || action.isBlank()) ? "unknown-action" : action.trim();
-        String safeSubject = (subject == null || subject.isBlank()) ? "unknown-subject" : subject.trim();
+        String safeAction = normalize(action, "unknown-action", 120);
+        String safeSubject = normalize(subject, "unknown-subject", 255);
         String key = safeAction + "|" + safeSubject;
         Instant now = AppClock.nowInstant();
-        Instant cutoff = now.minus(window);
+        long windowSeconds = Math.max(1L, Math.min(Integer.MAX_VALUE, window.toSeconds()));
+        Duration normalizedWindow = Duration.ofSeconds(windowSeconds);
+        Instant cutoff = now.minus(normalizedWindow);
+
+        if (isDbStoreAvailable()) {
+            try {
+                long count = incrementDbBucket(
+                        safeAction,
+                        safeSubject,
+                        windowSeconds,
+                        limitPerWindow,
+                        now,
+                        cutoff);
+                if (count > limitPerWindow) {
+                    throw new RateLimitExceededException("操作過於頻繁，請稍後再試。");
+                }
+                return;
+            } catch (DataAccessException ex) {
+                markDbUnavailable(ex);
+            }
+        }
+
         ArrayDeque<Instant> queue = buckets.computeIfAbsent(key, k -> new ArrayDeque<>());
         synchronized (queue) {
-            // Serialize by (action,subject) in-process so DB + memory paths have deterministic limits.
-            if (isDbStoreAvailable()) {
-                try {
-                    checkWithDb(safeAction, safeSubject, limitPerWindow, now, cutoff);
-                    return;
-                } catch (DataAccessException ex) {
-                    markDbUnavailable(ex);
-                }
-            }
             while (!queue.isEmpty() && queue.peekFirst().isBefore(cutoff)) {
                 queue.pollFirst();
             }
@@ -63,30 +83,68 @@ public class ApiRateLimitService {
         }
     }
 
-    private void checkWithDb(String action, String subject, int limitPerWindow, Instant now, Instant cutoff) {
+    private long incrementDbBucket(
+            String action,
+            String subject,
+            long windowSeconds,
+            int limitPerWindow,
+            Instant now,
+            Instant cutoff) {
         JdbcTemplate jdbc = this.jdbcTemplate;
-        if (jdbc == null) {
-            return;
+        TransactionTemplate transaction = this.dbTransaction;
+        if (jdbc == null || transaction == null) {
+            throw new IllegalStateException("Rate-limit persistence is not configured");
         }
-        Integer count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM api_rate_limit_events WHERE action = ? AND subject = ? AND happened_at >= ?",
-                Integer.class,
-                action,
-                subject,
-                toTimestamp(cutoff));
-        if (count != null && count >= limitPerWindow) {
-            throw new RateLimitExceededException("操作過於頻繁，請稍後再試。");
+        Long result = transaction.execute(status -> {
+            jdbc.update(
+                    "INSERT INTO api_rate_limit_buckets " +
+                            "(action, subject, window_seconds, window_started_at, request_count, updated_at) " +
+                            "VALUES (?, ?, ?, ?, 0, ?) " +
+                            "ON DUPLICATE KEY UPDATE updated_at = updated_at",
+                    action,
+                    subject,
+                    windowSeconds,
+                    toTimestamp(now),
+                    toTimestamp(now));
+
+            BucketState current = jdbc.queryForObject(
+                    "SELECT window_started_at, request_count FROM api_rate_limit_buckets " +
+                            "WHERE action = ? AND subject = ? AND window_seconds = ? FOR UPDATE",
+                    (rs, rowNum) -> new BucketState(
+                            rs.getTimestamp("window_started_at").toInstant(),
+                            rs.getLong("request_count")),
+                    action,
+                    subject,
+                    windowSeconds);
+            if (current == null) {
+                throw new IllegalStateException("Rate-limit bucket was not created");
+            }
+
+            boolean expired = !current.windowStartedAt().isAfter(cutoff);
+            Instant windowStartedAt = expired ? now : current.windowStartedAt();
+            long maxStoredCount = (long) limitPerWindow + 1L;
+            long nextCount = expired ? 1L : Math.min(maxStoredCount, current.requestCount() + 1L);
+            jdbc.update(
+                    "UPDATE api_rate_limit_buckets " +
+                            "SET window_started_at = ?, request_count = ?, updated_at = ? " +
+                            "WHERE action = ? AND subject = ? AND window_seconds = ?",
+                    toTimestamp(windowStartedAt),
+                    nextCount,
+                    toTimestamp(now),
+                    action,
+                    subject,
+                    windowSeconds);
+            return nextCount;
+        });
+        if (result == null) {
+            throw new IllegalStateException("Rate-limit transaction returned no result");
         }
-        jdbc.update(
-                "INSERT INTO api_rate_limit_events (action, subject, happened_at) VALUES (?, ?, ?)",
-                action,
-                subject,
-                toTimestamp(now));
+        return result.longValue();
     }
 
     private boolean isDbStoreAvailable() {
         JdbcTemplate jdbc = this.jdbcTemplate;
-        if (jdbc == null) {
+        if (jdbc == null || dbTransaction == null) {
             return false;
         }
         Boolean ready = dbTableAvailable;
@@ -98,11 +156,11 @@ public class ApiRateLimitService {
                 return true;
             }
             try {
-                jdbc.queryForObject("SELECT COUNT(*) FROM api_rate_limit_events WHERE 1 = 0", Integer.class);
+                jdbc.queryForObject("SELECT COUNT(*) FROM api_rate_limit_buckets WHERE 1 = 0", Integer.class);
                 dbTableAvailable = true;
                 return true;
             } catch (DataAccessException ex) {
-                logger.debug("api_rate_limit_events 尚未就緒，改用記憶體限流。", ex);
+                logger.debug("api_rate_limit_buckets 尚未就緒，改用記憶體限流。", ex);
                 dbTableAvailable = false;
                 return false;
             }
@@ -123,9 +181,8 @@ public class ApiRateLimitService {
         if (isDbStoreAvailable()) {
             try {
                 jdbcTemplate.update(
-                        "DELETE FROM api_rate_limit_events WHERE happened_at < ?",
+                        "DELETE FROM api_rate_limit_buckets WHERE updated_at < ?",
                         toTimestamp(AppClock.nowInstant().minus(ENTRY_TTL)));
-                return;
             } catch (DataAccessException ex) {
                 markDbUnavailable(ex);
             }
@@ -145,5 +202,16 @@ public class ApiRateLimitService {
                 return queue.isEmpty();
             }
         });
+    }
+
+    private static String normalize(String raw, String fallback, int maxLength) {
+        String value = raw == null ? "" : raw.trim();
+        if (value.isEmpty()) {
+            return fallback;
+        }
+        return value.length() <= maxLength ? value : value.substring(0, maxLength);
+    }
+
+    private record BucketState(Instant windowStartedAt, long requestCount) {
     }
 }
