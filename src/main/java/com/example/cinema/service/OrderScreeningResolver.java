@@ -3,6 +3,7 @@ package com.example.cinema.service;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
 
 import org.springframework.stereotype.Component;
@@ -84,9 +85,24 @@ public class OrderScreeningResolver {
     }
 
     private static boolean isMidnightPlaceholder(Instant value, LocalDate showDate) {
-        return value != null
-                && showDate != null
-                && value.atZone(AppClock.zoneId()).toLocalTime().equals(LocalTime.MIDNIGHT);
+        if (value == null || showDate == null) {
+            return false;
+        }
+
+        ZoneId businessZone = AppClock.zoneId();
+        if (isMidnightOnShowDate(value, showDate, businessZone)) {
+            return true;
+        }
+
+        ZoneId jdbcZone = ZoneId.systemDefault();
+        return !jdbcZone.equals(businessZone)
+                && isMidnightOnShowDate(value, showDate, jdbcZone);
+    }
+
+    private static boolean isMidnightOnShowDate(Instant value, LocalDate showDate, ZoneId zoneId) {
+        ZonedDateTime localValue = value.atZone(zoneId);
+        return localValue.toLocalDate().equals(showDate)
+                && localValue.toLocalTime().equals(LocalTime.MIDNIGHT);
     }
 
     private static LocalTime parseStart(String value) {
