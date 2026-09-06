@@ -15,6 +15,11 @@
 <main class="member-main">
     <th:block th:replace="~{fragments/member :: flash}"></th:block>
 
+    <div class="member-card member-meta"
+         th:text="${'站內通知只保留最近 ' + (notificationRetentionDays != null ? notificationRetentionDays : 30) + ' 天，逾期會自動清除；訂單紀錄不受此限制。'}">
+        站內通知只保留最近 30 天，逾期會自動清除；訂單紀錄不受此限制。
+    </div>
+
     <section class="member-card">
         <form method="get" action="/member/notifications" class="member-actions member-form-inline-end">
             <div>

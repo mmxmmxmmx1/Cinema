@@ -54,6 +54,7 @@ fi
 
 echo "WARNING: 即將把 ${BACKUP_FILE} 還原到 ${DB_NAME} (${DB_HOST}:${DB_PORT})"
 export MYSQL_PWD="${DB_PASSWORD}"
+trap 'unset MYSQL_PWD' EXIT
 
 if [[ "${BACKUP_FILE}" == *.gz ]]; then
   gzip -dc "${BACKUP_FILE}" | mysql \
@@ -70,5 +71,6 @@ else
 fi
 
 unset MYSQL_PWD
+trap - EXIT
 
 echo "PASS: 還原完成"

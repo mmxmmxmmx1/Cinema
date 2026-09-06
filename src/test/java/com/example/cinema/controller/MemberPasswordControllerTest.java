@@ -25,6 +25,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.context.annotation.Import;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.core.context.SecurityContext;
@@ -42,7 +43,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 
-@WebMvcTest(MemberPasswordController.class)
+@WebMvcTest(value = MemberPasswordController.class,
+        properties = "app.security.password-reset-token-display-enabled=true")
 @AutoConfigureMockMvc(addFilters = false)
 @Import(SessionService.class)
 @DisplayName("會員密碼流程控制器")
@@ -80,6 +82,28 @@ class MemberPasswordControllerTest {
                 .andExpect(view().name("redirect:/member/password/reset?username=member01"))
                 .andExpect(flash().attributeExists("success"))
                 .andExpect(flash().attribute("demoToken", "ABC123XYZ9"));
+    }
+
+    @Test
+    @DisplayName("正式模式不得把有效重設碼放入回應")
+    void shouldNotExposeResetTokenWhenDisplayIsDisabled() throws Exception {
+        MemberPasswordController productionController = new MemberPasswordController(
+                userService,
+                sessionService,
+                apiRateLimitService,
+                5,
+                10,
+                false);
+        MockMvc productionMockMvc = MockMvcBuilders.standaloneSetup(productionController).build();
+        when(userService.issueMemberPasswordResetToken("member01")).thenReturn("secret-reset-token");
+
+        var result = productionMockMvc.perform(post("/member/password/forgot")
+                        .param("username", "member01"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(flash().attributeExists("success"))
+                .andReturn();
+
+        assertNull(result.getFlashMap().get("demoToken"));
     }
 
     @Test

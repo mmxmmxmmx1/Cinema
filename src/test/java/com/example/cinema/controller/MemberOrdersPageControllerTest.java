@@ -11,6 +11,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -108,6 +109,9 @@ class MemberOrdersPageControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(view().name("member-orders"))
                 .andExpect(model().attributeExists("activePaidOrders"))
+                .andExpect(model().attributeDoesNotExist("notificationRetentionDays"))
+                .andExpect(content().string(not(containsString("通知訊息只保留"))))
+                .andExpect(content().string(not(containsString("站內通知只保留"))))
                 .andExpect(content().string(containsString("02/12 08:50")));
     }
 

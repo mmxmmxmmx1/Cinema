@@ -4,6 +4,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.List;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -23,9 +24,13 @@ public class MemberNotificationPageController {
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private final MemberNotificationService memberNotificationService;
+    private final int notificationRetentionDays;
 
-    public MemberNotificationPageController(MemberNotificationService memberNotificationService) {
+    public MemberNotificationPageController(
+            MemberNotificationService memberNotificationService,
+            @Value("${app.notification.retention-days:30}") int notificationRetentionDays) {
         this.memberNotificationService = memberNotificationService;
+        this.notificationRetentionDays = Math.max(1, notificationRetentionDays);
     }
 
     @GetMapping("/member/notifications")
@@ -37,6 +42,7 @@ public class MemberNotificationPageController {
             Model model) {
         String username = authentication == null ? null : authentication.getName();
         int safeLimit = Math.max(1, Math.min(100, limit));
+        model.addAttribute("notificationRetentionDays", notificationRetentionDays);
         try {
             Boolean unreadOnly = toUnreadOnly(state);
             List<MemberNotificationResponse> rows = memberNotificationService.listForMember(username, safeLimit, category, unreadOnly);

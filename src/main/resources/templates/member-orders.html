@@ -9,10 +9,6 @@
 </header>
 <nav th:replace="~{fragments/member :: navigation(${memberCurrentPath}, ${memberUnreadCount})}"></nav>
 <main class="member-main">
-    <div class="member-card member-meta"
-         th:text="${'通知訊息只保留 ' + (notificationRetentionDays != null ? notificationRetentionDays : 30) + ' 天，逾期自動清除。'}">
-        通知訊息只保留 30 天，逾期自動清除。
-    </div>
     <th:block th:replace="~{fragments/member :: flash}"></th:block>
 
     <div class="member-card"

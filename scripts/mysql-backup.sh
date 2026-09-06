@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 DB_HOST="${DB_HOST:-localhost}"
 DB_PORT="${DB_PORT:-3306}"
@@ -37,6 +38,7 @@ fi
 
 mkdir -p "${BACKUP_DIR}"
 export MYSQL_PWD="${DB_PASSWORD}"
+trap 'unset MYSQL_PWD' EXIT
 
 dump_cmd=(
   mysqldump
@@ -61,8 +63,12 @@ else
 fi
 
 CHECKSUM_FILE="${OUT_FILE}.sha256"
-sha256sum "${OUT_FILE}" > "${CHECKSUM_FILE}"
+(
+  cd "${BACKUP_DIR}"
+  sha256sum "$(basename "${OUT_FILE}")" > "$(basename "${CHECKSUM_FILE}")"
+)
 unset MYSQL_PWD
+trap - EXIT
 
 if [[ "${BACKUP_RETENTION_DAYS}" =~ ^[0-9]+$ ]] && [[ "${BACKUP_RETENTION_DAYS}" -gt 0 ]]; then
   find "${BACKUP_DIR}" -type f \( -name "cinema_*.sql" -o -name "cinema_*.sql.gz" -o -name "cinema_*.sql.sha256" -o -name "cinema_*.sql.gz.sha256" \) \

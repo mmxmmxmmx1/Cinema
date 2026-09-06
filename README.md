@@ -23,6 +23,7 @@ Version: v1.0 Portfolio Release
 - 員工後台（每日待辦、影廳檢查表、維修申請）
 - 管理員功能（角色管理、場次管理：新增/更新/停用）
 - API 防刷限流（訂單、通知、註冊與密碼重設）+ Trace Id 錯誤追蹤
+- 密碼重設碼使用 256-bit 隨機值且僅保存 SHA-256 雜湊；只有 `dev`／`test` 會在頁面顯示 demo 重設碼
 
 ## 目前 Demo 素材
 
@@ -192,6 +193,7 @@ Flyway migration 位置：
 - 已上線（已套用）的 migration 檔案不要直接修改。
 - 要調整 schema，一律新增下一版（例如 `V12__...sql`）。
 - 若修改舊 migration 且資料庫已套用，啟動會出現 checksum mismatch。
+- `V46` 會改寫內建電影的 demo 時刻表；若這些電影仍有未來的 `PENDING`、`FAILED`、`PAID` 訂單或鎖位，migration 會拒絕套用。請先完成或取消相關訂單，不可直接略過保護。
 
 處理方式（二選一）：
 1. 還原舊 migration 檔案內容（推薦）
@@ -323,7 +325,7 @@ npm run check
 
 ### 條件式測試（MySQL Migration）
 
-此測試會在指定 schema 套用所有 Flyway migration、執行 `validate`、確認重跑不會重複套用，並驗證訂單票券／配額外鍵。migration 會永久留在該 schema，請使用 CI 或其他可拋棄的測試資料庫：
+此測試會在指定 schema 套用所有 Flyway migration、執行 `validate`、確認重跑不會重複套用，並驗證訂單票券／配額外鍵、座位複合識別、預設場次不重疊與 `V46` 轉換保護。migration 會永久留在該 schema，請使用 CI 或其他可拋棄的測試資料庫：
 
 ```bash
 MYSQL_TEST_URL='jdbc:mysql://127.0.0.1:3306/cinema_ci?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Taipei' \
@@ -362,11 +364,13 @@ GitHub Actions：`.github/workflows/ci.yml`
 DB_URL='jdbc:mysql://localhost:3306/cinema?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Taipei&useUnicode=true&characterEncoding=utf8' \
 DB_USERNAME='' \
 DB_PASSWORD='' \
+CONFIRM_RESET=yes \
 ./scripts/reset-dev-demo-data.sh
 ```
 
 注意：
-- `reset-dev-demo-data.sh` 目前只會從 `DB_URL` 解析資料庫名稱，連線本機預設 MySQL client（未使用 `DB_URL` 的 host/port）。
+- `reset-dev-demo-data.sh` 只允許 `localhost`／`127.0.0.1`，會使用 `DB_URL` 的 host、port 與資料庫名稱。
+- 為避免誤刪，必須設定 `CONFIRM_RESET=yes`，且資料庫名稱包含 `prod`／`production` 時會拒絕執行。
 
 ## 11. 補充文件（已提交）
 

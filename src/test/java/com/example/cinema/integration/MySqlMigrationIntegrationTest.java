@@ -10,7 +10,10 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -21,6 +24,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
 import org.flywaydb.core.api.MigrationVersion;
 import org.flywaydb.core.api.output.MigrateResult;
 import org.junit.jupiter.api.DisplayName;
@@ -38,10 +42,10 @@ import com.example.cinema.service.ApiRateLimitService;
 @DisplayName("MySQL migration 整合測試")
 class MySqlMigrationIntegrationTest {
 
-    private static final String EXPECTED_VERSION = "45";
+    private static final String EXPECTED_VERSION = "46";
 
     @Test
-    @DisplayName("應在 MySQL 完整套用 migration 並強制訂單擁有者外鍵")
+    @DisplayName("應在 MySQL 完整套用 migration 並強制訂單與場次完整性")
     void shouldMigrateAndEnforceOrderReservationForeignKeys() throws Exception {
         String url = requiredEnvironment("MYSQL_TEST_URL");
         String username = requiredEnvironment("MYSQL_TEST_USERNAME");
@@ -58,9 +62,16 @@ class MySqlMigrationIntegrationTest {
         assertTrue(version44Migration.success, "V44 migration 必須成功");
 
         UpgradeFixture upgradeFixture;
+        long blockingOrderId;
         try (Connection connection = DriverManager.getConnection(url, username, password)) {
             assertEquals("44", currentVersion(connection));
             upgradeFixture = insertUpgradeFixture(connection);
+            insertLegacyResetToken(connection, upgradeFixture.memberId(), "LEGACY1234");
+            blockingOrderId = insertOrder(
+                    connection,
+                    upgradeFixture.memberId(),
+                    "mv-01",
+                    "mv-01-st1");
         }
 
         Flyway flyway = Flyway.configure()
@@ -68,6 +79,15 @@ class MySqlMigrationIntegrationTest {
                 .locations(locations)
                 .cleanDisabled(true)
                 .load();
+
+        assertThrows(
+                FlywayException.class,
+                flyway::migrate,
+                "有未來或未定時間的有效訂單時，V46 不得重寫預設時刻表");
+        try (Connection connection = DriverManager.getConnection(url, username, password)) {
+            deleteOrder(connection, blockingOrderId);
+        }
+        flyway.repair();
 
         MigrateResult firstMigration = flyway.migrate();
         assertTrue(firstMigration.success, "第一次 migration 必須成功");
@@ -91,6 +111,10 @@ class MySqlMigrationIntegrationTest {
                     connection,
                     "member_screening_quota_slots",
                     "fk_screening_quota_order_member");
+            assertEquals(sha256("LEGACY1234"), storedResetToken(connection, upgradeFixture.memberId()));
+            assertSeatUniqueIndexIncludesMovie(connection);
+            assertDefaultScheduleHasNoOverlap(connection);
+            assertSeatIdentityIsScopedByMovie(connection);
             assertOwnerMismatchIsRejectedAndOrderDeleteCascades(connection);
             deleteMember(connection, upgradeFixture.memberId());
         }
@@ -217,6 +241,101 @@ class MySqlMigrationIntegrationTest {
         }
     }
 
+    private static void assertSeatUniqueIndexIncludesMovie(Connection connection) throws SQLException {
+        List<String> columns = new ArrayList<>();
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT column_name FROM information_schema.statistics " +
+                        "WHERE table_schema = DATABASE() AND table_name = 'member_tickets' " +
+                        "AND index_name = 'uk_member_tickets_movie_showstart_showtime_seat' " +
+                        "ORDER BY seq_in_index");
+                ResultSet resultSet = statement.executeQuery()) {
+            while (resultSet.next()) {
+                columns.add(resultSet.getString(1));
+            }
+        }
+        assertEquals(List.of("movie_id", "show_start_at", "showtime_id", "seat_id"), columns);
+    }
+
+    private static void assertDefaultScheduleHasNoOverlap(Connection connection) throws SQLException {
+        record ScheduleRow(String movieId, String showtimeId, int startMinute, int duration, String auditorium) {
+        }
+        List<ScheduleRow> rows = new ArrayList<>();
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT movie_id, showtime_id, start_time, duration_minutes, auditorium " +
+                        "FROM movie_showtimes WHERE enabled = 1 AND movie_id REGEXP '^mv-(0[1-9]|10)$'");
+                ResultSet resultSet = statement.executeQuery()) {
+            while (resultSet.next()) {
+                LocalTime start = LocalTime.parse(resultSet.getString("start_time"));
+                int minute = start.getHour() * 60 + start.getMinute();
+                if (start.isBefore(LocalTime.of(5, 0))) {
+                    minute += 24 * 60;
+                }
+                rows.add(new ScheduleRow(
+                        resultSet.getString("movie_id"),
+                        resultSet.getString("showtime_id"),
+                        minute,
+                        resultSet.getInt("duration_minutes"),
+                        resultSet.getString("auditorium")));
+            }
+        }
+        assertEquals(16, rows.size(), "預設三廳排程應保留 16 個不重疊場次");
+        for (int i = 0; i < rows.size(); i++) {
+            for (int j = i + 1; j < rows.size(); j++) {
+                ScheduleRow first = rows.get(i);
+                ScheduleRow second = rows.get(j);
+                boolean overlap = first.auditorium().equals(second.auditorium())
+                        && first.startMinute() < second.startMinute() + second.duration()
+                        && second.startMinute() < first.startMinute() + first.duration();
+                assertTrue(
+                        !overlap,
+                        first.movieId() + "/" + first.showtimeId() + " overlaps "
+                                + second.movieId() + "/" + second.showtimeId());
+            }
+        }
+    }
+
+    private static void assertSeatIdentityIsScopedByMovie(Connection connection) throws Exception {
+        connection.setAutoCommit(false);
+        try {
+            String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+            long memberId = insertMember(connection, "seat-scope-" + suffix);
+            long firstOrder = insertOrder(connection, memberId, "seat-movie-a-" + suffix, "shared-showtime");
+            long secondOrder = insertOrder(connection, memberId, "seat-movie-b-" + suffix, "shared-showtime");
+            long duplicateOrder = insertOrder(connection, memberId, "seat-movie-a-" + suffix, "shared-showtime");
+
+            insertTicketAt(
+                    connection, firstOrder, memberId, "seat-movie-a-" + suffix, "shared-showtime", "A01");
+            insertTicketAt(
+                    connection, secondOrder, memberId, "seat-movie-b-" + suffix, "shared-showtime", "A01");
+            assertThrows(SQLException.class, () -> insertTicketAt(
+                    connection, duplicateOrder, memberId, "seat-movie-a-" + suffix, "shared-showtime", "A01"));
+        } finally {
+            connection.rollback();
+            connection.setAutoCommit(true);
+        }
+    }
+
+    private static void insertLegacyResetToken(Connection connection, long memberId, String token) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "INSERT INTO member_password_reset_tokens (token, member_id, expires_at) " +
+                        "VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 15 MINUTE))")) {
+            statement.setString(1, token);
+            statement.setLong(2, memberId);
+            statement.executeUpdate();
+        }
+    }
+
+    private static String storedResetToken(Connection connection, long memberId) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT token FROM member_password_reset_tokens WHERE member_id = ?")) {
+            statement.setLong(1, memberId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                assertTrue(resultSet.next());
+                return resultSet.getString(1);
+            }
+        }
+    }
+
     private static void assertOwnerMismatchIsRejectedAndOrderDeleteCascades(Connection connection) throws Exception {
         connection.setAutoCommit(false);
         try {
@@ -324,6 +443,27 @@ class MySqlMigrationIntegrationTest {
         }
     }
 
+    private static void insertTicketAt(
+            Connection connection,
+            long orderId,
+            long memberId,
+            String movieId,
+            String showtimeId,
+            String seatId) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "INSERT INTO member_tickets " +
+                        "(order_id, member_id, movie_id, showtime_id, show_date, show_start_at, " +
+                        "auditorium, seat_id) VALUES (?, ?, ?, ?, '2030-01-01', '2030-01-01 10:00:00', " +
+                        "'1號廳', ?)")) {
+            statement.setLong(1, orderId);
+            statement.setLong(2, memberId);
+            statement.setString(3, movieId);
+            statement.setString(4, showtimeId);
+            statement.setString(5, seatId);
+            statement.executeUpdate();
+        }
+    }
+
     private static void insertQuotaSlot(
             Connection connection,
             long orderId,
@@ -365,12 +505,28 @@ class MySqlMigrationIntegrationTest {
         }
     }
 
+    private static void deleteOrder(Connection connection, long orderId) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("DELETE FROM member_orders WHERE id = ?")) {
+            statement.setLong(1, orderId);
+            assertEquals(1, statement.executeUpdate());
+        }
+    }
+
     private static String requiredEnvironment(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
             throw new IllegalStateException(name + " is required when mysql.integration=true");
         }
         return value;
+    }
+
+    private static String sha256(String value) {
+        try {
+            return java.util.HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception ex) {
+            throw new AssertionError(ex);
+        }
     }
 
     private static String[] migrationLocations() {

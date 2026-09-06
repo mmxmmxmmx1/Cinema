@@ -35,25 +35,29 @@ public class MemberPasswordController {
     private final ApiRateLimitService apiRateLimitService;
     private final int forgotLimitPerMinute;
     private final int resetLimitPerMinute;
+    private final boolean resetTokenDisplayEnabled;
 
     public MemberPasswordController(
             UserService userService,
             SessionService sessionService,
             ApiRateLimitService apiRateLimitService,
             @Value("${app.rate-limit.password-forgot-per-minute:5}") int forgotLimitPerMinute,
-            @Value("${app.rate-limit.password-reset-per-minute:10}") int resetLimitPerMinute) {
+            @Value("${app.rate-limit.password-reset-per-minute:10}") int resetLimitPerMinute,
+            @Value("${app.security.password-reset-token-display-enabled:false}") boolean resetTokenDisplayEnabled) {
         this.userService = userService;
         this.sessionService = sessionService;
         this.apiRateLimitService = apiRateLimitService;
         this.forgotLimitPerMinute = Math.max(1, forgotLimitPerMinute);
         this.resetLimitPerMinute = Math.max(1, resetLimitPerMinute);
+        this.resetTokenDisplayEnabled = resetTokenDisplayEnabled;
     }
 
     @GetMapping("/forgot")
     public String forgotPage(
             @RequestParam(name = "username", required = false) String username,
-            Model model) {
+        Model model) {
         model.addAttribute("username", username == null ? "" : username.trim());
+        model.addAttribute("resetTokenDisplayEnabled", resetTokenDisplayEnabled);
         return "member-password-forgot";
     }
 
@@ -67,8 +71,8 @@ public class MemberPasswordController {
             checkPublicPasswordRateLimit("password-forgot", safeUsername, request, forgotLimitPerMinute);
             String token = userService.issueMemberPasswordResetToken(safeUsername);
             redirectAttributes.addFlashAttribute("success", "若帳號存在，已建立 15 分鐘內有效的重設碼。");
-            if (token != null) {
-                // Demo mode: show token directly because this project does not integrate email/SMS.
+            if (resetTokenDisplayEnabled && token != null) {
+                // Local demo mode has no email/SMS provider; production never exposes this token.
                 redirectAttributes.addFlashAttribute("demoToken", token);
             }
             return "redirect:/member/password/reset?username=" + safeUsername;

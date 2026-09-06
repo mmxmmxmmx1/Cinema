@@ -54,6 +54,10 @@ class MemberOrderWebE2EIntegrationTest {
     void setUpSchemaAndClock() throws Exception {
         setTestClock(2026, 2, 12, 7, 10);
 
+        jdbcTemplate.execute("DROP TABLE IF EXISTS showtime_overrides");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS movie_showtimes");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS cinema_schedule_lock");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS movie_catalog");
         jdbcTemplate.execute("DROP TABLE IF EXISTS audit_logs");
         jdbcTemplate.execute("DROP TABLE IF EXISTS order_side_effect_outbox");
         jdbcTemplate.execute("DROP TABLE IF EXISTS notifications");
@@ -128,7 +132,7 @@ class MemberOrderWebE2EIntegrationTest {
                         "auditorium VARCHAR(100) NOT NULL, " +
                         "seat_id VARCHAR(10) NOT NULL, " +
                         "purchased_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
-                        "UNIQUE (show_start_at, showtime_id, seat_id))");
+                        "UNIQUE (movie_id, show_start_at, showtime_id, seat_id))");
         jdbcTemplate.execute(
                 "CREATE TABLE payment_transactions (" +
                         "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +

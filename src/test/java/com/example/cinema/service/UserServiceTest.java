@@ -11,6 +11,8 @@ import static org.mockito.Mockito.lenient;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.sql.Timestamp;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -181,7 +183,8 @@ class UserServiceTest {
         String token = userService.issueMemberPasswordResetToken(TEST_USERNAME);
 
         assertNotNull(token);
-        assertTrue(token.length() >= 8);
+        assertEquals(43, token.length());
+        assertTrue(token.matches("[A-Za-z0-9_-]{43}"));
     }
 
     @Test
@@ -220,7 +223,7 @@ class UserServiceTest {
 
         assertEquals(2, attemptedTokens.size());
         assertNotEquals(attemptedTokens.get(0), attemptedTokens.get(1));
-        assertEquals(attemptedTokens.get(1), returned);
+        assertEquals(sha256(returned), attemptedTokens.get(1));
     }
 
     @Test
@@ -291,6 +294,15 @@ class UserServiceTest {
         verify(jdbcTemplate).update(
                 contains("UPDATE member_password_reset_tokens SET used_at"),
                 eq(USER_ID));
+    }
+
+    private static String sha256(String value) {
+        try {
+            return java.util.HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception ex) {
+            throw new AssertionError(ex);
+        }
     }
     
     // ensureBasicRole 已移除：此專案的 member 角色為隱含 MEMBER；employee 角色由 employee.role_id -> roles.code 決定。

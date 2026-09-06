@@ -184,7 +184,7 @@ class MemberOrderE2EIntegrationTest {
                         "auditorium VARCHAR(100) NOT NULL, " +
                         "seat_id VARCHAR(10) NOT NULL, " +
                         "purchased_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
-                        "UNIQUE (show_start_at, showtime_id, seat_id))");
+                        "UNIQUE (movie_id, show_start_at, showtime_id, seat_id))");
 
         jdbcTemplate.execute(
                 "CREATE TABLE payment_transactions (" +

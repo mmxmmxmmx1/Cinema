@@ -47,6 +47,8 @@ class ShowtimeAdminIntegrationTest {
     @BeforeEach
     void setupSchema() {
         jdbcTemplate.execute("DROP TABLE IF EXISTS showtime_overrides");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS movie_showtimes");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS cinema_schedule_lock");
         jdbcTemplate.execute("DROP TABLE IF EXISTS member_tickets");
         jdbcTemplate.execute(
                 "CREATE TABLE IF NOT EXISTS member_orders (" +
@@ -90,6 +92,41 @@ class ShowtimeAdminIntegrationTest {
                     "/images/test-poster.webp",
                     "/images/test-carousel.webp");
         }
+        int secondMovieUpdated = jdbcTemplate.update(
+                "UPDATE movie_catalog SET title = ?, subtitle = '', poster_url = ?, carousel_image_url = ?, " +
+                        "description = '', enabled = 1, sort_order = 20 WHERE movie_id = ?",
+                "第二部測試電影",
+                "/images/test-poster.webp",
+                "/images/test-carousel.webp",
+                "mv-02");
+        if (secondMovieUpdated == 0) {
+            jdbcTemplate.update(
+                    "INSERT INTO movie_catalog " +
+                            "(movie_id, title, subtitle, poster_url, carousel_image_url, description, enabled, sort_order) " +
+                            "VALUES (?, ?, '', ?, ?, '', 1, 20)",
+                    "mv-02",
+                    "第二部測試電影",
+                    "/images/test-poster.webp",
+                    "/images/test-carousel.webp");
+        }
+        jdbcTemplate.execute(
+                "CREATE TABLE cinema_schedule_lock (lock_id TINYINT PRIMARY KEY)");
+        jdbcTemplate.update("INSERT INTO cinema_schedule_lock (lock_id) VALUES (1)");
+        jdbcTemplate.execute(
+                "CREATE TABLE movie_showtimes (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "movie_id VARCHAR(50) NOT NULL, " +
+                        "showtime_id VARCHAR(50) NOT NULL, " +
+                        "start_time VARCHAR(5) NOT NULL, " +
+                        "duration_minutes INT NOT NULL, " +
+                        "auditorium VARCHAR(100) NOT NULL, " +
+                        "enabled TINYINT NOT NULL DEFAULT 1, " +
+                        "sort_order INT NOT NULL DEFAULT 0, " +
+                        "UNIQUE (movie_id, showtime_id))");
+        jdbcTemplate.update(
+                "INSERT INTO movie_showtimes " +
+                        "(movie_id, showtime_id, start_time, duration_minutes, auditorium, enabled, sort_order) " +
+                        "VALUES ('mv-01', 'mv-01-st1', '09:30', 166, '1號廳', 1, 10)");
         jdbcTemplate.execute(
                 "CREATE TABLE showtime_overrides (" +
                         "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
@@ -121,6 +158,27 @@ class ShowtimeAdminIntegrationTest {
         movieService.disableShowtime("mv-01", "mv-01-st99", "admin01");
         assertFalse(movieService.listConfiguredShowtimes("mv-01").stream()
                 .anyMatch(s -> "mv-01-st99".equals(s.getId())));
+    }
+
+    @Test
+    @DisplayName("同一影廳的場次時間不得重疊")
+    void shouldRejectOverlappingShowtimeInSameAuditorium() {
+        IllegalArgumentException error = assertThrows(
+                IllegalArgumentException.class,
+                () -> movieService.saveShowtimeOverride(
+                        "mv-02", "mv-02-st99", "10:00", 120, "1號廳", "admin01"));
+
+        assertTrue(error.getMessage().contains("時間重疊"));
+    }
+
+    @Test
+    @DisplayName("不同影廳即使時間相同仍可建立場次")
+    void shouldAllowSameTimeInDifferentAuditorium() {
+        movieService.saveShowtimeOverride(
+                "mv-02", "mv-02-st99", "10:00", 120, "2號廳", "admin01");
+
+        assertTrue(movieService.listConfiguredShowtimes("mv-02").stream()
+                .anyMatch(showtime -> "mv-02-st99".equals(showtime.getId())));
     }
 
     @Test
@@ -249,6 +307,53 @@ class ShowtimeAdminIntegrationTest {
             IllegalStateException error = disableFuture.get(2, TimeUnit.SECONDS);
             assertTrue(error != null && error.getMessage().contains("未來有效訂單或鎖位"));
             assertEquals(1, movieEnabled("mv-01"));
+        } finally {
+            allowOrderCommit.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("建單與場次修改併發時不得讓修改穿透新鎖位")
+    void shouldSerializeOrderCreationAndShowtimeEditing() throws Exception {
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch movieLocked = new CountDownLatch(1);
+        CountDownLatch allowOrderCommit = new CountDownLatch(1);
+        Instant showStartAt = AppClock.nowInstant().plusSeconds(86_400);
+        Future<Void> orderFuture = executor.submit(() -> {
+            transaction.executeWithoutResult(status -> {
+                movieService.assertMovieEnabledForOrder("mv-01");
+                movieLocked.countDown();
+                await(allowOrderCommit);
+                jdbcTemplate.update(
+                        "INSERT INTO member_tickets (movie_id, showtime_id, show_start_at) VALUES (?, ?, ?)",
+                        "mv-01",
+                        "mv-01-st1",
+                        Timestamp.from(showStartAt));
+            });
+            return null;
+        });
+
+        try {
+            assertTrue(movieLocked.await(2, TimeUnit.SECONDS));
+            Future<RuntimeException> editFuture = executor.submit(() -> {
+                try {
+                    movieService.saveShowtimeOverride(
+                            "mv-01", "mv-01-st1", "10:30", 120, "1號廳", "admin01");
+                    return null;
+                } catch (RuntimeException ex) {
+                    return ex;
+                }
+            });
+
+            assertThrows(TimeoutException.class, () -> editFuture.get(150, TimeUnit.MILLISECONDS));
+            allowOrderCommit.countDown();
+            orderFuture.get(2, TimeUnit.SECONDS);
+
+            RuntimeException error = editFuture.get(2, TimeUnit.SECONDS);
+            assertTrue(error != null && error.getMessage().contains("有效訂單或鎖位"));
+            assertEquals("09:30", movieService.getShowtime("mv-01", "mv-01-st1").orElseThrow().getStartTime());
         } finally {
             allowOrderCommit.countDown();
             executor.shutdownNow();

@@ -60,7 +60,7 @@
 
 ## 3. 重要設計
 
-- 場次座位唯一鍵：`(show_start_at, showtime_id, seat_id)`，防止同場同座重複售出。
+- 場次座位唯一鍵：`(movie_id, show_start_at, showtime_id, seat_id)`，與場次複合識別一致並防止同場同座重複售出。
 - 會員場次配額唯一鍵：`(member_id, movie_id, showtime_id, show_start_at, slot_no)`，防止併發請求突破 4 張上限。
 - 訂單擁有者外鍵：`member_tickets` 與 `member_screening_quota_slots` 以 `(order_id, member_id)` 複合外鍵連回 `member_orders`，防止票券或配額錯掛會員；刪除訂單會連動釋放兩者。
 - 付款冪等：`payment_idempotency` 搭配訂單層級 `PROCESSING` claim，防止相同或不同冪等鍵重複扣款。

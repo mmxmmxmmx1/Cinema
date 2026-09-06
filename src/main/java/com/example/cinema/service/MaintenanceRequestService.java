@@ -88,7 +88,7 @@ public class MaintenanceRequestService {
         String safeOperator = normalizeRequester(operator);
         RequestStatus next = RequestStatus.fromInput(targetStatus);
         if (next == null) {
-            throw new IllegalArgumentException("不支援的狀態：" + targetStatus);
+            throw new IllegalArgumentException("不支援的維修狀態。");
         }
 
         Map<String, Object> row = loadById(requestId);
@@ -100,7 +100,7 @@ public class MaintenanceRequestService {
             return;
         }
         if (!ALLOWED_TRANSITIONS.getOrDefault(current, Set.of()).contains(next)) {
-            throw new IllegalArgumentException("狀態不可由 " + current + " 變更為 " + next + "。");
+            throw new IllegalArgumentException("狀態不可由「" + current.label() + "」變更為「" + next.label() + "」。");
         }
 
         String safeAssignee = normalizeRequester(assignee);
@@ -129,7 +129,7 @@ public class MaintenanceRequestService {
                             "resolution_note = CASE WHEN ? = '' THEN resolution_note ELSE ? END " +
                             "WHERE id = ? AND status = ?",
                     safeAssignee, safeOperator, safeNote, safeNote, requestId, current.name());
-            default -> throw new IllegalArgumentException("不支援的狀態：" + next);
+            default -> throw new IllegalArgumentException("不支援的維修狀態。");
         };
         if (updated != 1) {
             throw new IllegalStateException("維修申請狀態已被其他操作更新，請重新整理後再試。");
@@ -236,11 +236,21 @@ public class MaintenanceRequestService {
     }
 
     private enum RequestStatus {
-        OPEN,
-        IN_PROGRESS,
-        RESOLVED,
-        CLOSED,
-        CANCELLED;
+        OPEN("待處理"),
+        IN_PROGRESS("處理中"),
+        RESOLVED("已解決"),
+        CLOSED("已結案"),
+        CANCELLED("已取消");
+
+        private final String label;
+
+        RequestStatus(String label) {
+            this.label = label;
+        }
+
+        private String label() {
+            return label;
+        }
 
         private static RequestStatus fromInput(String value) {
             if (value == null || value.isBlank()) {

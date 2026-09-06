@@ -58,6 +58,48 @@ class MovieServiceTest {
     }
 
     @Test
+    @DisplayName("內建三廳時刻表不得有時間重疊")
+    void fallbackScheduleShouldNotOverlapWithinAuditorium() {
+        record ScheduledShowtime(String movieId, Showtime showtime) {
+        }
+        List<ScheduledShowtime> schedule = movieService.getMovies().stream()
+                .flatMap(movie -> movie.getShowtimes().stream()
+                        .map(showtime -> new ScheduledShowtime(movie.getId(), showtime)))
+                .toList();
+
+        for (int i = 0; i < schedule.size(); i++) {
+            for (int j = i + 1; j < schedule.size(); j++) {
+                ScheduledShowtime first = schedule.get(i);
+                ScheduledShowtime second = schedule.get(j);
+                if (!first.showtime().getAuditorium().equals(second.showtime().getAuditorium())) {
+                    continue;
+                }
+                int firstStart = MovieService.operationalMinute(LocalTime.parse(first.showtime().getStartTime()));
+                int secondStart = MovieService.operationalMinute(LocalTime.parse(second.showtime().getStartTime()));
+                boolean overlap = firstStart < secondStart + second.showtime().getDurationMinutes()
+                        && secondStart < firstStart + first.showtime().getDurationMinutes();
+                assertFalse(
+                        overlap,
+                        first.movieId() + "/" + first.showtime().getId() + " 與 "
+                                + second.movieId() + "/" + second.showtime().getId() + " 不得重疊");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("管理識別碼不得包含路徑分隔符或超過資料庫欄位長度")
+    void shouldRejectUnsafeResourceIds() {
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> movieService.saveShowtimeOverride(
+                        "mv/01", "showtime", "10:00", 120, "1號廳", "admin"));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> movieService.saveShowtimeOverride(
+                        "mv-01", "x".repeat(51), "10:00", 120, "1號廳", "admin"));
+    }
+
+    @Test
     @DisplayName("應該根據 ID 返回特定電影")
     void shouldReturnMovieById() {
         // Given
@@ -111,7 +153,7 @@ class MovieServiceTest {
         // Then
         assertTrue(showtime.isPresent(), "應該找到場次");
         assertEquals(showtimeId, showtime.get().getId(), "場次 ID 應該匹配");
-        assertEquals("09:30", showtime.get().getStartTime(), "場次時間應該匹配");
+        assertEquals("20:10", showtime.get().getStartTime(), "場次時間應該匹配");
     }
 
     @Test
@@ -282,6 +324,7 @@ class MovieServiceTest {
         when(jdbcTemplate.queryForList(
                 contains("FROM member_tickets"),
                 eq(String.class),
+                any(),
                 any(),
                 any(),
                 any()))

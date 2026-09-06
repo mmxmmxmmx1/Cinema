@@ -36,7 +36,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import jakarta.servlet.http.HttpServletResponse;
 import java.net.URLEncoder;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.web.csrf.CsrfException;
 
@@ -465,7 +467,7 @@ public class SecurityConfig {
         return new LoginAttemptService.LoginAttemptStatus(locked, remaining, duration);
     }
 
-    private static String sanitizeReturnTo(String returnTo) {
+    static String sanitizeReturnTo(String returnTo) {
         if (returnTo == null) {
             return null;
         }
@@ -473,20 +475,29 @@ public class SecurityConfig {
         if (value.isBlank()) {
             return null;
         }
-        // Allow only same-site absolute paths.
-        if (!value.startsWith("/")) {
+        if (!value.startsWith("/") || value.startsWith("//")) {
             return null;
         }
-        if (value.startsWith("//")) {
+        if (value.indexOf('\\') >= 0 || value.chars().anyMatch(Character::isISOControl)) {
             return null;
         }
-        if (value.contains("://")) {
+        String lower = value.toLowerCase(Locale.ROOT);
+        if (lower.contains("%2f") || lower.contains("%5c")) {
             return null;
         }
-        if (value.contains("\r") || value.contains("\n")) {
+        try {
+            URI uri = URI.create(value);
+            if (uri.isAbsolute()
+                    || uri.getRawAuthority() != null
+                    || uri.getRawPath() == null
+                    || !uri.getRawPath().startsWith("/")
+                    || uri.getRawPath().startsWith("//")) {
+                return null;
+            }
+            return value;
+        } catch (IllegalArgumentException ex) {
             return null;
         }
-        return value;
     }
 
     private static String withReturnTo(String baseUrl, String returnTo) {

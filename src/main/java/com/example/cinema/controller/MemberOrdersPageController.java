@@ -30,8 +30,6 @@ import com.example.cinema.service.MemberOrderService;
 import com.example.cinema.service.MovieService;
 import com.example.cinema.service.OrderPolicy;
 
-import org.springframework.beans.factory.annotation.Value;
-
 @Controller
 public class MemberOrdersPageController {
 
@@ -42,19 +40,16 @@ public class MemberOrdersPageController {
     private final MemberOrderQueryService memberOrderQueryService;
     private final MovieService movieService;
     private final OrderPolicy orderPolicy;
-    private final int notificationRetentionDays;
 
     public MemberOrdersPageController(
             MemberOrderService memberOrderService,
             MemberOrderQueryService memberOrderQueryService,
             MovieService movieService,
-            OrderPolicy orderPolicy,
-            @Value("${app.notification.retention-days:30}") int notificationRetentionDays) {
+            OrderPolicy orderPolicy) {
         this.memberOrderService = memberOrderService;
         this.memberOrderQueryService = memberOrderQueryService;
         this.movieService = movieService;
         this.orderPolicy = orderPolicy;
-        this.notificationRetentionDays = Math.max(1, notificationRetentionDays);
     }
 
     @GetMapping("/member/orders")
@@ -99,7 +94,6 @@ public class MemberOrdersPageController {
         model.addAttribute("activePaidOrders", activePaidOrders);
         model.addAttribute("historyPaidOrders", historyPaidOrders);
         model.addAttribute("inactiveOrders", inactiveOrders);
-        model.addAttribute("notificationRetentionDays", notificationRetentionDays);
         return "member-orders";
     }
 

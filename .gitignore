@@ -25,6 +25,9 @@ Thumbs.db
 *.log
 logs/
 
+# Local database backups
+/backups/
+
 # Spring Boot
 spring-boot-devtools.properties
 application-local.properties

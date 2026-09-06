@@ -2,13 +2,16 @@ package com.example.cinema.service;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.util.Collection;
+import java.util.Base64;
 import java.util.HashSet;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -40,6 +43,8 @@ public class UserService {
     private static final int MIN_PASSWORD_LENGTH = 6;
     private static final int MAX_PASSWORD_LENGTH = 100;
     private static final int RESET_TOKEN_EXPIRE_MINUTES = 15;
+    private static final int RESET_TOKEN_BYTES = 32;
+    private static final SecureRandom RESET_TOKEN_RANDOM = new SecureRandom();
 
     private final UserDao userDao;
     private final PasswordEncoder passwordEncoder;
@@ -159,7 +164,7 @@ public class UserService {
         } else {
             memberResetTokens.entrySet()
                     .removeIf(entry -> safeUsername.equalsIgnoreCase(entry.getValue().username()));
-            memberResetTokens.put(token, new PasswordResetToken(safeUsername, expiresAt));
+            memberResetTokens.put(hashResetToken(token), new PasswordResetToken(safeUsername, expiresAt));
         }
         return token;
     }
@@ -178,32 +183,35 @@ public class UserService {
         cleanupExpiredResetTokens();
         Long memberId = null;
         if (isResetTokenStoreEnabled()) {
-            User member = userDao.findMemberByUsername(safeUsername)
-                    .orElseThrow(() -> new UserRegistrationException("找不到會員帳號"));
+            User member = userDao.findMemberByUsername(safeUsername).orElse(null);
+            if (member == null) {
+                throw invalidResetToken();
+            }
             memberId = member.getId();
             Long tokenMemberId = jdbcTemplate.query(
                     "SELECT member_id FROM member_password_reset_tokens " +
                             "WHERE token = ? AND used_at IS NULL AND expires_at >= NOW()",
-                    ps -> ps.setString(1, safeToken),
+                    ps -> ps.setString(1, hashResetToken(safeToken)),
                     rs -> rs.next() ? rs.getLong("member_id") : null);
             if (tokenMemberId == null || tokenMemberId.longValue() != member.getId()) {
-                throw new UserRegistrationException("重設碼無效或已過期");
+                throw invalidResetToken();
             }
             int consumed = jdbcTemplate.update(
                     "UPDATE member_password_reset_tokens SET used_at = NOW() " +
                             "WHERE token = ? AND used_at IS NULL AND expires_at >= NOW()",
-                    safeToken);
+                    hashResetToken(safeToken));
             if (consumed <= 0) {
-                throw new UserRegistrationException("重設碼無效或已過期");
+                throw invalidResetToken();
             }
         } else {
-            PasswordResetToken resetToken = memberResetTokens.get(safeToken);
+            String tokenHash = hashResetToken(safeToken);
+            PasswordResetToken resetToken = memberResetTokens.get(tokenHash);
             Instant now = AppClock.nowInstant();
             if (resetToken == null || resetToken.expiresAt().isBefore(now)
                     || !safeUsername.equalsIgnoreCase(resetToken.username())) {
-                throw new UserRegistrationException("重設碼無效或已過期");
+                throw invalidResetToken();
             }
-            memberResetTokens.remove(safeToken);
+            memberResetTokens.remove(tokenHash);
         }
 
         updateMemberPassword(safeUsername, newPassword);
@@ -282,15 +290,27 @@ public class UserService {
     }
 
     private static String generateResetToken() {
-        return UUID.randomUUID()
-                .toString()
-                .replace("-", "")
-                .substring(0, 10)
-                .toUpperCase(Locale.ROOT);
+        byte[] bytes = new byte[RESET_TOKEN_BYTES];
+        RESET_TOKEN_RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     private static String normalizeResetToken(String token) {
-        return token == null ? "" : token.trim().toUpperCase(Locale.ROOT);
+        return token == null ? "" : token.trim();
+    }
+
+    private static String hashResetToken(String token) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(token.getBytes(StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 is unavailable", ex);
+        }
+    }
+
+    private static UserRegistrationException invalidResetToken() {
+        return new UserRegistrationException("帳號或重設碼無效，或重設碼已過期");
     }
 
     private void cleanupExpiredResetTokens() {
@@ -313,7 +333,7 @@ public class UserService {
             try {
                 jdbcTemplate.update(
                         "INSERT INTO member_password_reset_tokens (token, member_id, expires_at) VALUES (?, ?, ?)",
-                        current,
+                        hashResetToken(current),
                         memberId,
                         java.sql.Timestamp.from(expiresAt));
                 return current;

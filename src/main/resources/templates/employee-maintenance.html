@@ -23,12 +23,12 @@
             <label for="title">維修主旨</label>
             <input id="title" type="text" maxlength="150" th:field="*{title}" placeholder="例：2號廳冷氣異常">
 
-            <label for="priority">優先級</label>
+            <label for="priority">優先等級</label>
             <select id="priority" th:field="*{priority}">
-                <option value="LOW">LOW</option>
-                <option value="MEDIUM">MEDIUM</option>
-                <option value="HIGH">HIGH</option>
-                <option value="URGENT">URGENT</option>
+                <option value="LOW">低</option>
+                <option value="MEDIUM">中</option>
+                <option value="HIGH">高</option>
+                <option value="URGENT">緊急</option>
             </select>
 
             <label for="desc">問題描述</label>
@@ -47,7 +47,7 @@
                 <th>追蹤編號</th>
                 <th>主旨</th>
                 <th>影廳</th>
-                <th>優先級</th>
+                <th>優先等級</th>
                 <th>狀態</th>
                 <th>負責人</th>
                 <th>申請人</th>
@@ -60,24 +60,45 @@
                 <td th:text="${r.trackingNo}">MR-20260212-00001</td>
                 <td th:text="${r.title}">冷氣異常</td>
                 <td th:text="${#strings.isEmpty(r.auditorium) ? '-' : r.auditorium}">2號廳</td>
-                <td th:text="${r.priority}">HIGH</td>
-                <td class="status" th:text="${r.status}">OPEN</td>
+                <td>
+                    <span th:switch="${r.priority}">
+                        <span th:case="'LOW'">低</span>
+                        <span th:case="'MEDIUM'">中</span>
+                        <span th:case="'HIGH'">高</span>
+                        <span th:case="'URGENT'">緊急</span>
+                        <span th:case="*">未知</span>
+                    </span>
+                </td>
+                <td class="status">
+                    <span th:switch="${r.status}">
+                        <span th:case="'OPEN'">待處理</span>
+                        <span th:case="'IN_PROGRESS'">處理中</span>
+                        <span th:case="'RESOLVED'">已解決</span>
+                        <span th:case="'CLOSED'">已結案</span>
+                        <span th:case="'CANCELLED'">已取消</span>
+                        <span th:case="*">未知</span>
+                    </span>
+                </td>
                 <td th:text="${#strings.isEmpty(r.assignee) ? '-' : r.assignee}">emp01</td>
                 <td th:text="${r.requester}">emp01</td>
                 <td th:text="${#temporals.format(r.createdAt, 'yyyy-MM-dd HH:mm')}">2026-02-12 14:00</td>
                 <td>
-                    <form class="inline" method="post" th:action="@{'/employee/maintenance/' + ${r.id} + '/status'}">
+                    <form class="inline" method="post"
+                          th:if="${r.status == 'OPEN' || r.status == 'IN_PROGRESS' || r.status == 'RESOLVED'}"
+                          th:action="@{'/employee/maintenance/' + ${r.id} + '/status'}">
                         <input type="hidden" th:name="${_csrf != null ? _csrf.parameterName : '_csrf'}" th:value="${_csrf != null ? _csrf.token : ''}">
-                        <select name="status">
-                            <option value="IN_PROGRESS">IN_PROGRESS</option>
-                            <option value="RESOLVED">RESOLVED</option>
-                            <option value="CLOSED">CLOSED</option>
-                            <option value="CANCELLED">CANCELLED</option>
+                        <select name="status" aria-label="更新狀態">
+                            <option th:if="${r.status == 'OPEN'}" value="IN_PROGRESS">開始處理</option>
+                            <option th:if="${r.status == 'IN_PROGRESS'}" value="RESOLVED">標記為已解決</option>
+                            <option th:if="${r.status == 'RESOLVED'}" value="CLOSED">完成並結案</option>
+                            <option th:if="${r.status == 'RESOLVED'}" value="IN_PROGRESS">重新開啟處理</option>
+                            <option th:if="${r.status == 'OPEN' || r.status == 'IN_PROGRESS'}" value="CANCELLED">取消申請</option>
                         </select>
                         <input type="text" name="assignee" maxlength="100" th:value="${r.assignee}" placeholder="負責人">
                         <input type="text" name="resolutionNote" maxlength="500" th:value="${r.resolutionNote}" placeholder="備註/結案說明">
                         <button type="submit">更新</button>
                     </form>
+                    <span th:unless="${r.status == 'OPEN' || r.status == 'IN_PROGRESS' || r.status == 'RESOLVED'}">無可用更新</span>
                 </td>
             </tr>
             </tbody>

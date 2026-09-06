@@ -698,7 +698,8 @@ class BrowserAuthE2EPlaywrightTest {
                         "id BIGINT AUTO_INCREMENT PRIMARY KEY, order_id BIGINT NULL, member_id BIGINT NOT NULL, " +
                         "movie_id VARCHAR(50) NOT NULL, showtime_id VARCHAR(50) NOT NULL, show_date DATE NOT NULL, " +
                         "show_start_at TIMESTAMP NOT NULL, auditorium VARCHAR(100) NOT NULL, seat_id VARCHAR(10) NOT NULL, " +
-                        "purchased_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE (show_start_at, showtime_id, seat_id))");
+                        "purchased_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                        "UNIQUE (movie_id, show_start_at, showtime_id, seat_id))");
         jdbcTemplate.execute(
                 "CREATE TABLE member_screening_quota_slots (" +
                         "member_id BIGINT NOT NULL, movie_id VARCHAR(50) NOT NULL, showtime_id VARCHAR(50) NOT NULL, " +

@@ -31,6 +31,6 @@
 
 ## 驗收標準
 
-- 無超賣（同 show_start_at + showtime_id + seat_id 只存在 1 張票）。
+- 無超賣（同 movie_id + show_start_at + showtime_id + seat_id 只存在 1 張票）。
 - 支付重試不重複扣款。
 - 系統在壓力下無大量 500 錯誤。

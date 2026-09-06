@@ -6,6 +6,7 @@ import java.time.ZonedDateTime;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,6 +34,7 @@ public class MovieService {
     private static final LocalTime BOOKING_WARNING_TIME = LocalTime.of(22, 40);
     private static final LocalTime BOOKING_CLOSE_TIME = LocalTime.of(22, 45);
     private static final LocalTime OPERATIONAL_DAY_START = LocalTime.of(5, 0);
+    private static final Pattern RESOURCE_ID_PATTERN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$");
 
     private final Map<String, Movie> fallbackCatalog;
     @Value("${app.order.pending-timeout-minutes:15}")
@@ -50,7 +52,8 @@ public class MovieService {
                         "/images/貓砂-poster.webp",
                         "/images/貓砂-carousel.webp",
                         "保羅貓崔迪與貓妮以及弗瑞曼貓人聯手,向毀滅他家族的陰謀者展開報復。",
-                        showtimes("mv-01", 166, "09:30", "12:15", "15:00", "18:40", "21:25", "23:00")),
+                        showtimes("mv-01", 166,
+                                at(1, "20:10", "1號廳"))),
 
                 createMovie(
                         "mv-02",
@@ -59,7 +62,12 @@ public class MovieService {
                         "/images/貓本海默-poster.webp",
                         "/images/貓本海默-carousel.webp",
                         "貓伯特貓本海默的一生,從他在原子彈研發中的角色,到他面臨的道德困境。",
-                        showtimes("mv-02", 180, "08:50", "11:45", "14:30", "17:30", "20:40", "23:00")),
+                        showtimes("mv-02", 180,
+                                at(1, "08:50", "1號廳"),
+                                at(2, "11:45", "2號廳"),
+                                at(3, "12:35", "3號廳"),
+                                at(4, "18:25", "2號廳"),
+                                at(5, "22:15", "3號廳"))),
 
                 createMovie(
                         "mv-03",
@@ -68,7 +76,8 @@ public class MovieService {
                         "/images/狗狗人-poster.webp",
                         "/images/狗狗人-carousel.webp",
                         "狗爾斯摩拉斯再次穿越多重宇宙,與其他狗狗人並肩作戰。",
-                        showtimes("mv-03", 140, "10:20", "12:40", "15:20", "18:05", "21:10", "23:00")),
+                        showtimes("mv-03", 140,
+                                at(1, "14:25", "1號廳"))),
 
                 createMovie(
                         "mv-04",
@@ -77,7 +86,8 @@ public class MovieService {
                         "/images/星際貓攻隊3-poster.webp",
                         "/images/星際貓攻隊3-carousel.webp",
                         "貓爵與他的團隊踏上一場全新的冒險,面對來自宇宙的威脅。",
-                        showtimes("mv-04", 150, "09:10", "12:10", "15:10", "18:10", "21:15", "23:00")),
+                        showtimes("mv-04", 150,
+                                at(2, "21:45", "2號廳"))),
 
                 createMovie(
                         "mv-05",
@@ -86,13 +96,15 @@ public class MovieService {
                         "/images/狗比-poster.webp",
                         "/images/狗比-carousel.webp",
                         "狗比與肯踏上現實世界的旅程,發現真實生活的美好與挑戰。",
-                        showtimes("mv-05", 114, "11:00", "13:20", "15:40", "18:00", "20:30", "23:00")),
+                        showtimes("mv-05", 114,
+                                at(1, "12:10", "1號廳"))),
 
                 createMovie("mv-06", "不可能的任務-貓咪神算", "",
                         "/images/不可能的任務-貓咪神算-poster.webp",
                         "/images/不可能的任務-貓咪神算-carousel.webp",
                         "TICA 探員貓森韓特面對他職業生涯中最致命的任務。",
-                        showtimes("mv-06", 163, "08:30", "11:45", "15:00", "18:10", "21:25", "23:00")),
+                        showtimes("mv-06", 163,
+                                at(1, "17:05", "1號廳"))),
 
                 createMovie(
                         "mv-07",
@@ -101,7 +113,9 @@ public class MovieService {
                         "/images/捍衛狗狗4-poster.webp",
                         "/images/捍衛狗狗4-carousel.webp",
                         "約翰狗狗尋找擊敗高桌會的方法,以贏回他的自由。",
-                        showtimes("mv-07", 169, "11:20", "14:10", "17:00", "19:50", "22:40")),
+                        showtimes("mv-07", 169,
+                                at(3, "16:00", "3號廳"),
+                                at(1, "23:15", "1號廳"))),
 
                 createMovie(
                         "mv-08",
@@ -110,7 +124,8 @@ public class MovieService {
                         "/images/貓貓俠-poster.webp",
                         "/images/貓貓俠-carousel.webp",
                         "布魯斯貓恩在高譚市擔任蝙蝠俠的第二年,追蹤一名殘忍的連環殺手。",
-                        showtimes("mv-08", 176, "09:00", "12:20", "15:40", "19:00", "22:20", "23:00")),
+                        showtimes("mv-08", 176,
+                                at(2, "15:05", "2號廳"))),
 
                 createMovie(
                         "mv-09",
@@ -119,7 +134,8 @@ public class MovieService {
                         "/images/阿凡狗_誰之道-poster.webp",
                         "/images/阿凡狗_誰之道-carousel.webp",
                         "狗克蘇里與狗蒂莉在潘朵拉星球建立家庭,面對新的威脅。",
-                        showtimes("mv-09", 192, "10:00", "13:20", "16:40", "20:00", "23:20")),
+                        showtimes("mv-09", 192,
+                                at(3, "09:00", "3號廳"))),
 
                 createMovie(
                         "mv-10",
@@ -128,7 +144,9 @@ public class MovieService {
                         "/images/黑貓-烏干達萬歲-poster.webp",
                         "/images/黑貓-烏干達萬歲-carousel.webp",
                         "烏干達王國的領袖們為了保護國家,與強大的海底王國對抗。",
-                        showtimes("mv-10", 161, "09:10", "12:20", "15:30", "18:40", "21:50", "23:00")));
+                        showtimes("mv-10", 161,
+                                at(2, "08:40", "2號廳"),
+                                at(3, "19:10", "3號廳"))));
 
         this.fallbackCatalog = seeds.stream().collect(Collectors.toMap(Movie::getId, movie -> movie));
     }
@@ -280,6 +298,9 @@ public class MovieService {
         boolean useFallback = jdbcTemplate == null;
         if (jdbcTemplate != null) {
             try {
+                if (enabled) {
+                    lockSchedule();
+                }
                 jdbcTemplate.update(
                         "INSERT INTO movie_catalog (movie_id, title, subtitle, poster_url, carousel_image_url, description, enabled, sort_order) " +
                                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
@@ -296,6 +317,9 @@ public class MovieService {
                         enabled ? 1 : 0,
                         safeSortOrder);
                 updated = true;
+                if (enabled) {
+                    assertActiveScheduleHasNoConflicts();
+                }
             } catch (DataAccessException ex) {
                 if (!fallbackEnabled) {
                     throw new ServiceUnavailableException("電影資料暫時無法儲存。", ex);
@@ -311,9 +335,7 @@ public class MovieService {
                 fallbackCatalog.remove(safeMovieId);
                 updated = true;
             } else {
-                List<Showtime> showtimes = current != null
-                        ? current.getShowtimes()
-                        : showtimes(safeMovieId, 120, "09:30", "14:00", "18:30");
+                List<Showtime> showtimes = current != null ? current.getShowtimes() : List.of();
                 fallbackCatalog.put(
                         safeMovieId,
                         new Movie(
@@ -346,6 +368,8 @@ public class MovieService {
 
         if (!enabled) {
             assertMovieCanBeDisabled(safeMovieId);
+        } else if (jdbcTemplate != null) {
+            lockScheduleAndMovie(safeMovieId, false);
         }
 
         boolean updated = false;
@@ -358,6 +382,9 @@ public class MovieService {
                         enabled ? 1 : 0,
                         safeMovieId);
                 updated = count > 0;
+                if (updated && enabled) {
+                    assertActiveScheduleHasNoConflicts();
+                }
             } catch (DataAccessException ex) {
                 databaseUnavailable = true;
                 if (!fallbackEnabled) {
@@ -437,13 +464,15 @@ public class MovieService {
             String operator) {
         String safeMovieId = normalizeId(movieId, "movieId");
         String safeShowtimeId = normalizeId(showtimeId, "showtimeId");
-        if (!effectiveCatalog().containsKey(safeMovieId)) {
-            throw new IllegalArgumentException("找不到電影：" + safeMovieId);
-        }
         String safeStartTime = normalizeStartTime(startTime);
         int safeDuration = Math.max(30, Math.min(400, durationMinutes));
         String safeAuditorium = normalizeAuditorium(auditorium);
         String safeOperator = operator == null || operator.isBlank() ? "unknown" : operator.trim();
+
+        if (jdbcTemplate == null) {
+            throw new IllegalStateException("資料庫尚未就緒，無法寫入場次。");
+        }
+        lockScheduleAndMovie(safeMovieId, true);
 
         getShowtime(safeMovieId, safeShowtimeId).ifPresent(current -> {
             boolean changed = !safeStartTime.equals(current.getStartTime())
@@ -453,10 +482,13 @@ public class MovieService {
                 assertNoActiveTickets(safeMovieId, safeShowtimeId);
             }
         });
+        assertNoShowtimeConflict(
+                safeMovieId,
+                safeShowtimeId,
+                safeStartTime,
+                safeDuration,
+                safeAuditorium);
 
-        if (jdbcTemplate == null) {
-            throw new IllegalStateException("資料庫尚未就緒，無法寫入場次。");
-        }
         int updated = jdbcTemplate.update(
                 "UPDATE showtime_overrides SET start_time = ?, duration_minutes = ?, auditorium = ?, enabled = 1, updated_by = ? " +
                         "WHERE movie_id = ? AND showtime_id = ?",
@@ -538,6 +570,7 @@ public class MovieService {
         if (jdbcTemplate == null) {
             throw new IllegalStateException("資料庫尚未就緒，無法更新場次。");
         }
+        lockScheduleAndMovie(safeMovieId, true);
         assertNoActiveTickets(safeMovieId, safeShowtimeId);
         int updated = jdbcTemplate.update(
                 "UPDATE showtime_overrides SET enabled = 0, updated_by = ? WHERE movie_id = ? AND showtime_id = ?",
@@ -883,6 +916,96 @@ public class MovieService {
         }
     }
 
+    private void lockScheduleAndMovie(String movieId, boolean requireEnabled) {
+        lockSchedule();
+        try {
+            List<Integer> movieStates = jdbcTemplate.query(
+                    "SELECT enabled FROM movie_catalog WHERE movie_id = ? FOR UPDATE",
+                    (rs, rowNum) -> rs.getInt("enabled"),
+                    movieId);
+            if (movieStates.isEmpty() || (requireEnabled && movieStates.get(0).intValue() == 0)) {
+                throw new IllegalArgumentException("找不到已上架電影：" + movieId);
+            }
+        } catch (DataAccessException ex) {
+            throw new ServiceUnavailableException("無法鎖定場次排程，請確認資料庫 migration 已完成。", ex);
+        }
+    }
+
+    private void lockSchedule() {
+        try {
+            List<Integer> scheduleLocks = jdbcTemplate.query(
+                    "SELECT lock_id FROM cinema_schedule_lock WHERE lock_id = 1 FOR UPDATE",
+                    (rs, rowNum) -> rs.getInt("lock_id"));
+            if (scheduleLocks.isEmpty()) {
+                throw new ServiceUnavailableException("場次排程鎖尚未初始化。");
+            }
+        } catch (DataAccessException ex) {
+            throw new ServiceUnavailableException("無法鎖定場次排程，請確認資料庫 migration 已完成。", ex);
+        }
+    }
+
+    private void assertNoShowtimeConflict(
+            String movieId,
+            String showtimeId,
+            String startTime,
+            int durationMinutes,
+            String auditorium) {
+        ScheduleEntry proposed = new ScheduleEntry(
+                movieId,
+                showtimeId,
+                startTime,
+                durationMinutes,
+                auditorium);
+        for (ScheduleEntry existing : activeScheduleEntries()) {
+            if (existing.sameIdentity(proposed)) {
+                continue;
+            }
+            if (existing.auditorium().equals(proposed.auditorium()) && overlaps(existing, proposed)) {
+                throw new IllegalArgumentException(
+                        "場次與 " + existing.movieId() + "/" + existing.showtimeId()
+                                + "（" + existing.startTime() + "，" + existing.auditorium() + "）時間重疊。");
+            }
+        }
+    }
+
+    private void assertActiveScheduleHasNoConflicts() {
+        List<ScheduleEntry> entries = activeScheduleEntries();
+        for (int i = 0; i < entries.size(); i++) {
+            for (int j = i + 1; j < entries.size(); j++) {
+                ScheduleEntry first = entries.get(i);
+                ScheduleEntry second = entries.get(j);
+                if (first.auditorium().equals(second.auditorium()) && overlaps(first, second)) {
+                    throw new IllegalArgumentException(
+                            "電影上架後會造成場次重疊：" + first.movieId() + "/" + first.showtimeId()
+                                    + " 與 " + second.movieId() + "/" + second.showtimeId() + "。");
+                }
+            }
+        }
+    }
+
+    private List<ScheduleEntry> activeScheduleEntries() {
+        List<ScheduleEntry> entries = new ArrayList<>();
+        for (Movie movie : getMovies()) {
+            for (Showtime showtime : movie.getShowtimes()) {
+                entries.add(new ScheduleEntry(
+                        movie.getId(),
+                        showtime.getId(),
+                        showtime.getStartTime(),
+                        showtime.getDurationMinutes(),
+                        showtime.getAuditorium()));
+            }
+        }
+        return entries;
+    }
+
+    private static boolean overlaps(ScheduleEntry first, ScheduleEntry second) {
+        int firstStart = operationalMinute(LocalTime.parse(first.startTime()));
+        int secondStart = operationalMinute(LocalTime.parse(second.startTime()));
+        int firstEnd = firstStart + first.durationMinutes();
+        int secondEnd = secondStart + second.durationMinutes();
+        return firstStart < secondEnd && secondStart < firstEnd;
+    }
+
     private void assertMovieCanBeDisabled(String movieId) {
         if (jdbcTemplate == null) {
             return;
@@ -959,16 +1082,20 @@ public class MovieService {
         return new Movie(id, title, subtitle, posterUrl, carouselImageUrl, description, showtimes);
     }
 
-    private List<Showtime> showtimes(String movieId, int durationMinutes, String... startTimes) {
+    private List<Showtime> showtimes(String movieId, int durationMinutes, ShowtimeSeed... seeds) {
         List<Showtime> entries = new ArrayList<>();
-        for (int i = 0; i < startTimes.length; i++) {
+        for (ShowtimeSeed seed : seeds) {
             entries.add(new Showtime(
-                    movieId + "-st" + (i + 1),
-                    startTimes[i],
+                    movieId + "-st" + seed.sequence(),
+                    seed.startTime(),
                     durationMinutes,
-                    (i % 3 + 1) + "號廳"));
+                    seed.auditorium()));
         }
         return entries;
+    }
+
+    private static ShowtimeSeed at(int sequence, String startTime, String auditorium) {
+        return new ShowtimeSeed(sequence, startTime, auditorium);
     }
 
     private List<SeatStatus> generateSeats(String movieId, String showtimeId) {
@@ -983,10 +1110,11 @@ public class MovieService {
                         "SELECT mt.seat_id " +
                                 "FROM member_tickets mt " +
                                 "LEFT JOIN member_orders mo ON mo.id = mt.order_id " +
-                                "WHERE mt.showtime_id = ? AND mt.show_start_at = ? " +
+                                "WHERE mt.movie_id = ? AND mt.showtime_id = ? AND mt.show_start_at = ? " +
                                 "AND (mt.order_id IS NULL OR mo.status = 'PAID' " +
                                 "OR (mo.status IN ('PENDING', 'FAILED') AND mo.created_at >= ?))",
                         String.class,
+                        movieId,
                         showtimeId,
                         java.sql.Timestamp.from(showStartAt),
                         java.sql.Timestamp.from(holdThreshold));
@@ -1038,6 +1166,9 @@ public class MovieService {
         String safe = value == null ? "" : value.trim();
         if (safe.isBlank()) {
             throw new IllegalArgumentException(fieldName + " 不可為空。");
+        }
+        if (!RESOURCE_ID_PATTERN.matcher(safe).matches()) {
+            throw new IllegalArgumentException(fieldName + " 只能使用 1 至 50 碼英數字、點、底線或連字號。");
         }
         return safe;
     }
@@ -1115,5 +1246,20 @@ public class MovieService {
             int durationMinutes,
             String auditorium,
             boolean enabled) {
+    }
+
+    private record ShowtimeSeed(int sequence, String startTime, String auditorium) {
+    }
+
+    private record ScheduleEntry(
+            String movieId,
+            String showtimeId,
+            String startTime,
+            int durationMinutes,
+            String auditorium) {
+
+        private boolean sameIdentity(ScheduleEntry other) {
+            return movieId.equals(other.movieId) && showtimeId.equals(other.showtimeId);
+        }
     }
 }
