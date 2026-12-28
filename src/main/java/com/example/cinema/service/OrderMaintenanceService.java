@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.example.cinema.config.AppClock;
 import com.example.cinema.dao.MemberOrderDao;
 import com.example.cinema.dao.OrderReservationDao;
+import com.example.cinema.exception.ServiceUnavailableException;
 import com.example.cinema.model.MemberOrderRecord;
 
 @Service
@@ -47,12 +48,16 @@ public class OrderMaintenanceService {
 
     @Transactional
     public void expireTimedOutPendingOrders() {
+        expireTimedOutPendingOrdersAndCount();
+    }
+
+    @Transactional
+    public int expireTimedOutPendingOrdersAndCount() {
         List<MemberOrderRecord> orders;
         try {
             orders = orderDao.findTimedOutOrders(orderPolicy.pendingThreshold(), EXPIRATION_BATCH_SIZE);
         } catch (DataAccessException ex) {
-            log.debug("Skip pending-order expiration sweep: {}", ex.getMessage());
-            return;
+            throw new ServiceUnavailableException("逾時訂單檢查暫時無法執行。", ex);
         }
 
         int expired = 0;
@@ -80,6 +85,7 @@ public class OrderMaintenanceService {
         if (expired > 0) {
             log.info("Expired {} pending order(s).", expired);
         }
+        return expired;
     }
 
     @Transactional

@@ -10,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataAccessException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -20,6 +20,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.example.cinema.config.AppClock;
 import com.example.cinema.exception.RateLimitExceededException;
+import com.example.cinema.exception.ServiceUnavailableException;
 
 @Service
 public class ApiRateLimitService {
@@ -31,6 +32,13 @@ public class ApiRateLimitService {
     private volatile JdbcTemplate jdbcTemplate;
     private volatile TransactionTemplate dbTransaction;
     private volatile Boolean dbTableAvailable;
+    private volatile boolean persistenceConfigured;
+    private volatile boolean failClosed = true;
+
+    @Value("${app.security.persistence-fail-closed:true}")
+    void setFailClosed(boolean failClosed) {
+        this.failClosed = failClosed;
+    }
 
     @Autowired(required = false)
     void configurePersistence(JdbcTemplate jdbcTemplate, PlatformTransactionManager transactionManager) {
@@ -39,6 +47,7 @@ public class ApiRateLimitService {
         transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         transaction.setTimeout(5);
         this.dbTransaction = transaction;
+        this.persistenceConfigured = true;
     }
 
     public void check(String action, String subject, int limitPerWindow, Duration window) {
@@ -53,24 +62,43 @@ public class ApiRateLimitService {
         Duration normalizedWindow = Duration.ofSeconds(windowSeconds);
         Instant cutoff = now.minus(normalizedWindow);
 
-        if (isDbStoreAvailable()) {
-            try {
-                long count = incrementDbBucket(
-                        safeAction,
-                        safeSubject,
-                        windowSeconds,
-                        limitPerWindow,
-                        now,
-                        cutoff);
-                if (count > limitPerWindow) {
-                    throw new RateLimitExceededException("操作過於頻繁，請稍後再試。");
-                }
-                return;
-            } catch (DataAccessException ex) {
-                markDbUnavailable(ex);
-            }
+        if (!persistenceConfigured) {
+            checkInMemory(key, limitPerWindow, now, cutoff);
+            return;
         }
 
+        if (!isDbStoreAvailable()) {
+            if (failClosed) {
+                throw rateLimitUnavailable(null);
+            }
+            checkInMemory(key, limitPerWindow, now, cutoff);
+            return;
+        }
+
+        try {
+            long count = incrementDbBucket(
+                    safeAction,
+                    safeSubject,
+                    windowSeconds,
+                    limitPerWindow,
+                    now,
+                    cutoff);
+            if (count > limitPerWindow) {
+                throw new RateLimitExceededException("操作過於頻繁，請稍後再試。");
+            }
+        } catch (RateLimitExceededException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            markDbUnavailable(ex);
+            if (!failClosed) {
+                checkInMemory(key, limitPerWindow, now, cutoff);
+                return;
+            }
+            throw rateLimitUnavailable(ex);
+        }
+    }
+
+    private void checkInMemory(String key, int limitPerWindow, Instant now, Instant cutoff) {
         ArrayDeque<Instant> queue = buckets.computeIfAbsent(key, k -> new ArrayDeque<>());
         synchronized (queue) {
             while (!queue.isEmpty() && queue.peekFirst().isBefore(cutoff)) {
@@ -159,7 +187,7 @@ public class ApiRateLimitService {
                 jdbc.queryForObject("SELECT COUNT(*) FROM api_rate_limit_buckets WHERE 1 = 0", Integer.class);
                 dbTableAvailable = true;
                 return true;
-            } catch (DataAccessException ex) {
+            } catch (RuntimeException ex) {
                 logger.debug("api_rate_limit_buckets 尚未就緒，改用記憶體限流。", ex);
                 dbTableAvailable = false;
                 return false;
@@ -167,9 +195,15 @@ public class ApiRateLimitService {
         }
     }
 
-    private void markDbUnavailable(DataAccessException ex) {
-        logger.debug("API 限流持久化查詢失敗，切回記憶體模式：{}", ex.getMessage());
+    private void markDbUnavailable(RuntimeException ex) {
+        logger.debug("API 限流持久化查詢失敗，暫停請求：{}", ex.getMessage());
         dbTableAvailable = false;
+    }
+
+    private ServiceUnavailableException rateLimitUnavailable(RuntimeException cause) {
+        return cause == null
+                ? new ServiceUnavailableException("限流服務暫時無法使用，請稍後再試。")
+                : new ServiceUnavailableException("限流服務暫時無法使用，請稍後再試。", cause);
     }
 
     private static Timestamp toTimestamp(Instant instant) {
@@ -183,7 +217,7 @@ public class ApiRateLimitService {
                 jdbcTemplate.update(
                         "DELETE FROM api_rate_limit_buckets WHERE updated_at < ?",
                         toTimestamp(AppClock.nowInstant().minus(ENTRY_TTL)));
-            } catch (DataAccessException ex) {
+            } catch (RuntimeException ex) {
                 markDbUnavailable(ex);
             }
         }

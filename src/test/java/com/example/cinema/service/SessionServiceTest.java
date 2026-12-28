@@ -87,6 +87,14 @@ class SessionServiceTest {
     }
 
     @Test
+    @DisplayName("建立會員 session 時應保存 credential version")
+    void shouldStoreCredentialVersionWhenEstablishingSession() {
+        sessionService.establishSession(session, Realm.MEMBER, 7L);
+
+        assertEquals(7L, sessionService.credentialVersion(session, Realm.MEMBER));
+    }
+
+    @Test
     @DisplayName("應該能夠清除認證")
     void shouldClearAuthentication() {
         // Given

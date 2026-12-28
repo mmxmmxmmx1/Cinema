@@ -42,7 +42,7 @@ import com.example.cinema.service.ApiRateLimitService;
 @DisplayName("MySQL migration 整合測試")
 class MySqlMigrationIntegrationTest {
 
-    private static final String EXPECTED_VERSION = "46";
+    private static final String EXPECTED_VERSION = "47";
 
     @Test
     @DisplayName("應在 MySQL 完整套用 migration 並強制訂單與場次完整性")
@@ -55,6 +55,7 @@ class MySqlMigrationIntegrationTest {
         Flyway throughVersion44 = Flyway.configure()
                 .dataSource(url, username, password)
                 .locations(locations)
+                .initSql("SET SESSION collation_connection = 'utf8mb4_unicode_ci'")
                 .cleanDisabled(true)
                 .target(MigrationVersion.fromVersion("44"))
                 .load();
@@ -77,6 +78,7 @@ class MySqlMigrationIntegrationTest {
         Flyway flyway = Flyway.configure()
                 .dataSource(url, username, password)
                 .locations(locations)
+                .initSql("SET SESSION collation_connection = 'utf8mb4_unicode_ci'")
                 .cleanDisabled(true)
                 .load();
 
@@ -112,6 +114,7 @@ class MySqlMigrationIntegrationTest {
                     "member_screening_quota_slots",
                     "fk_screening_quota_order_member");
             assertEquals(sha256("LEGACY1234"), storedResetToken(connection, upgradeFixture.memberId()));
+            assertCredentialVersionColumn(connection);
             assertSeatUniqueIndexIncludesMovie(connection);
             assertDefaultScheduleHasNoOverlap(connection);
             assertSeatIdentityIsScopedByMovie(connection);
@@ -237,6 +240,20 @@ class MySqlMigrationIntegrationTest {
                 assertEquals("member_id", resultSet.getString("referenced_column_name"));
                 assertEquals(2, resultSet.getInt("ordinal_position"));
                 assertTrue(!resultSet.next(), "複合外鍵只能包含 order_id 與 member_id");
+            }
+        }
+    }
+
+    private static void assertCredentialVersionColumn(Connection connection) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT column_name, column_default, is_nullable "
+                        + "FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() AND table_name = 'members' "
+                        + "AND column_name = 'credential_version'")) {
+            try (ResultSet resultSet = statement.executeQuery()) {
+                assertTrue(resultSet.next(), "members.credential_version 應存在");
+                assertEquals("0", resultSet.getString("column_default"));
+                assertEquals("NO", resultSet.getString("is_nullable"));
             }
         }
     }

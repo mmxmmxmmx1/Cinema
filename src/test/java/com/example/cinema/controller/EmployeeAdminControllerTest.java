@@ -31,6 +31,7 @@ import com.example.cinema.service.MovieService;
 import com.example.cinema.service.OrderMaintenanceService;
 import com.example.cinema.service.OrderRepairSummary;
 import com.example.cinema.service.OperationsDashboardService;
+import com.example.cinema.exception.ServiceUnavailableException;
 
 @WebMvcTest(EmployeeAdminController.class)
 @AutoConfigureMockMvc(addFilters = false)
@@ -119,6 +120,48 @@ class EmployeeAdminControllerTest {
                 .andExpect(status().is3xxRedirection())
                 .andExpect(view().name("redirect:/employee/admin/tools"))
                 .andExpect(flash().attributeExists("success"));
+    }
+
+    @Test
+    @DisplayName("逾時訂單工具應顯示實際處理筆數")
+    void shouldReportExpiredOrderCount() throws Exception {
+        when(orderMaintenanceService.expireTimedOutPendingOrdersAndCount()).thenReturn(2);
+
+        mockMvc.perform(post("/employee/admin/tools/expire-orders").with(csrf()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(flash().attribute("success", "已執行逾時訂單檢查，共處理 2 筆。"));
+    }
+
+    @Test
+    @DisplayName("資料庫不可用時逾時訂單工具應顯示錯誤")
+    void shouldReportExpireOrderFailure() throws Exception {
+        when(orderMaintenanceService.expireTimedOutPendingOrdersAndCount())
+                .thenThrow(new ServiceUnavailableException("逾時訂單檢查暫時無法執行。"));
+
+        mockMvc.perform(post("/employee/admin/tools/expire-orders").with(csrf()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(flash().attribute("error", "逾時訂單檢查暫時無法執行。"));
+    }
+
+    @Test
+    @DisplayName("通知清理工具應顯示實際刪除筆數")
+    void shouldReportPurgedNotificationCount() throws Exception {
+        when(memberNotificationService.purgeExpiredNotificationsAndCount()).thenReturn(3);
+
+        mockMvc.perform(post("/employee/admin/tools/purge-notifications").with(csrf()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(flash().attribute("success", "已執行通知過期清理，共刪除 3 筆。"));
+    }
+
+    @Test
+    @DisplayName("通知清理資料庫不可用時應顯示錯誤")
+    void shouldReportNotificationPurgeFailure() throws Exception {
+        when(memberNotificationService.purgeExpiredNotificationsAndCount())
+                .thenThrow(new ServiceUnavailableException("通知清理暫時無法執行。"));
+
+        mockMvc.perform(post("/employee/admin/tools/purge-notifications").with(csrf()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(flash().attribute("error", "通知清理暫時無法執行。"));
     }
 
     @Test

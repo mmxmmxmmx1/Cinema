@@ -2,6 +2,7 @@ package com.example.cinema.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
@@ -12,8 +13,11 @@ import java.time.ZoneId;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import com.example.cinema.config.AppClock;
+import com.example.cinema.exception.ServiceUnavailableException;
 import com.example.cinema.service.LoginAttemptService.LoginAttemptStatus;
 import com.example.cinema.service.SessionService.Realm;
 
@@ -110,6 +114,19 @@ class LoginAttemptServiceTest {
         LoginAttemptStatus status = service.getStatus(Realm.MEMBER, "stale-user");
         assertEquals(LoginAttemptService.MAX_ATTEMPTS, status.remainingAttempts());
         assertFalse(status.locked());
+    }
+
+    @Test
+    @DisplayName("已配置資料庫但登入狀態表不可用時應拒絕查詢")
+    void shouldFailClosedWhenConfiguredDatabaseIsUnavailable() {
+        service.setJdbcTemplate(new JdbcTemplate(new DriverManagerDataSource(
+                "jdbc:h2:mem:login_attempt_unavailable;MODE=MySQL;DB_CLOSE_DELAY=-1",
+                "sa",
+                "")));
+
+        assertThrows(
+                ServiceUnavailableException.class,
+                () -> service.getStatus(Realm.MEMBER, "test123"));
     }
 
     private static void setClock(String isoInstant) throws Exception {

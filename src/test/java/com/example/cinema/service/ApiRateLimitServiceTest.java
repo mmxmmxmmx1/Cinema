@@ -28,6 +28,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import com.example.cinema.config.AppClock;
 import com.example.cinema.exception.RateLimitExceededException;
+import com.example.cinema.exception.ServiceUnavailableException;
 
 @DisplayName("API 限流服務測試")
 class ApiRateLimitServiceTest {
@@ -149,6 +150,22 @@ class ApiRateLimitServiceTest {
         assertEquals(0, jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM api_rate_limit_buckets",
                 Integer.class));
+        assertEquals(0, inMemoryBucketCount(service));
+    }
+
+    @Test
+    @DisplayName("已配置資料庫但限流表不可用時應拒絕請求，不得切回記憶體")
+    void shouldFailClosedWhenConfiguredDatabaseIsUnavailable() throws Exception {
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(
+                "jdbc:h2:mem:rate_limit_unavailable_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1",
+                "sa",
+                "");
+        ApiRateLimitService service = new ApiRateLimitService();
+        service.configurePersistence(new JdbcTemplate(dataSource), new DataSourceTransactionManager(dataSource));
+
+        assertThrows(
+                ServiceUnavailableException.class,
+                () -> service.check("password-reset", "member01", 1, Duration.ofMinutes(1)));
         assertEquals(0, inMemoryBucketCount(service));
     }
 

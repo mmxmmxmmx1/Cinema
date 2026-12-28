@@ -28,6 +28,7 @@ public class SessionService {
         private final String attemptCountKey;
         private final String lockUntilKey;
         private final String lastActivityKey;
+        private final String credentialVersionKey;
         private final String errorMessageKey;
 
         private Keys(String prefix) {
@@ -36,6 +37,7 @@ public class SessionService {
             this.attemptCountKey = prefix + "LoginAttempts";
             this.lockUntilKey = prefix + "LoginLockUntil";
             this.lastActivityKey = prefix + "LastActivity";
+            this.credentialVersionKey = prefix + "CredentialVersion";
             this.errorMessageKey = prefix + "LoginErrorText";
         }
     }
@@ -52,9 +54,14 @@ public class SessionService {
     }
 
     public void establishSession(HttpSession session, Realm realm) {
+        establishSession(session, realm, 0L);
+    }
+
+    public void establishSession(HttpSession session, Realm realm, long credentialVersion) {
         Keys keys = keys(realm);
         session.setAttribute(keys.authKey, true);
         session.setAttribute(keys.accessTokenKey, UUID.randomUUID().toString());
+        session.setAttribute(keys.credentialVersionKey, credentialVersion);
         updateLastActivity(session, realm);
     }
 
@@ -63,6 +70,7 @@ public class SessionService {
         session.removeAttribute(keys.authKey);
         session.removeAttribute(keys.accessTokenKey);
         session.removeAttribute(keys.lastActivityKey);
+        session.removeAttribute(keys.credentialVersionKey);
     }
 
     public void updateLastActivity(HttpSession session, Realm realm) {
@@ -76,6 +84,11 @@ public class SessionService {
             return false;
         }
         return !lastActivity.plus(timeout).isAfter(AppClock.nowInstant());
+    }
+
+    public long credentialVersion(HttpSession session, Realm realm) {
+        Object value = session.getAttribute(keys(realm).credentialVersionKey);
+        return value instanceof Number number ? number.longValue() : 0L;
     }
 
     public void resetAttempts(HttpSession session, Realm realm) {

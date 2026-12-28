@@ -8,6 +8,7 @@ import com.example.cinema.model.User.UserType;
 import com.example.cinema.service.MemberLoyaltyService;
 import com.example.cinema.service.MemberOrderQueryService;
 import com.example.cinema.service.ApiRateLimitService;
+import com.example.cinema.service.MovieService;
 import com.example.cinema.service.SessionService;
 import com.example.cinema.service.SessionService.Realm;
 import com.example.cinema.service.UserService;
@@ -30,6 +31,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.Optional;
 import java.time.Duration;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -37,6 +39,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -65,6 +68,8 @@ class MemberApiControllerTest {
     private UserService userService;
     @MockitoBean
     private ApiRateLimitService apiRateLimitService;
+    @MockitoBean
+    private MovieService movieService;
 
     private MockHttpSession session;
 
@@ -72,6 +77,7 @@ class MemberApiControllerTest {
     void setUp() {
         session = new MockHttpSession();
         when(sessionService.guestWatchlistKey()).thenReturn("guest.watchlist");
+        when(movieService.getMovieWithAvailability(anyString())).thenReturn(Optional.of(mock(com.example.cinema.model.Movie.class)));
     }
 
     @Test
@@ -209,6 +215,79 @@ class MemberApiControllerTest {
                 .session(session))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(3));
+    }
+
+    @Test
+    @DisplayName("不存在的電影不得加入訪客觀看清單")
+    @WithMockUser
+    void shouldRejectUnknownGuestWatchlistMovie() throws Exception {
+        when(movieService.getMovieWithAvailability("mv-404")).thenReturn(Optional.empty());
+
+        mockMvc.perform(post("/api/guest/watchlist/{movieId}", "mv-404")
+                        .session(session)
+                        .with(csrf()))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("不符合資源 ID 格式的訪客觀看清單請求應被拒絕")
+    @WithMockUser
+    void shouldRejectMalformedGuestWatchlistMovie() throws Exception {
+        mockMvc.perform(post("/api/guest/watchlist/{movieId}", "../secret")
+                        .session(session)
+                        .with(csrf()))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("訪客觀看清單超過上限時應拒絕新增")
+    @WithMockUser
+    void shouldRejectGuestWatchlistBeyondLimit() throws Exception {
+        for (int i = 1; i <= 20; i++) {
+            mockMvc.perform(post("/api/guest/watchlist/{movieId}", "mv-" + i)
+                            .session(session)
+                            .with(csrf()))
+                    .andExpect(status().isNoContent());
+        }
+
+        mockMvc.perform(post("/api/guest/watchlist/{movieId}", "mv-21")
+                        .session(session)
+                        .with(csrf()))
+                .andExpect(status().isPayloadTooLarge());
+    }
+
+    @Test
+    @DisplayName("訪客觀看清單短時間大量請求應受到 IP 限流")
+    @WithMockUser
+    void shouldRateLimitGuestWatchlistByIp() throws Exception {
+        doThrow(new RateLimitExceededException("操作過於頻繁，請稍後再試。"))
+                .when(apiRateLimitService)
+                .check(eq("guest-watchlist-ip"), anyString(), anyInt(), any(Duration.class));
+
+        mockMvc.perform(post("/api/guest/watchlist/{movieId}", "mv-01")
+                        .session(session)
+                        .with(csrf()))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("RATE_LIMIT_EXCEEDED"));
+
+        verify(movieService, never()).getMovieWithAvailability(anyString());
+    }
+
+    @Test
+    @DisplayName("讀取訪客觀看清單時應清理無效 ID 並套用數量上限")
+    @WithMockUser
+    void shouldSanitizeExistingGuestWatchlist() throws Exception {
+        Set<String> watchlist = new java.util.LinkedHashSet<>();
+        watchlist.add("mv-01");
+        watchlist.add("../invalid");
+        for (int i = 2; i <= 25; i++) {
+            watchlist.add("mv-" + i);
+        }
+        session.setAttribute("guest.watchlist", watchlist);
+
+        mockMvc.perform(get("/api/guest/watchlist").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(20));
     }
 
     @Test

@@ -4,6 +4,7 @@ import com.example.cinema.model.Role;
 import com.example.cinema.model.User;
 import com.example.cinema.model.User.UserType;
 import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -12,6 +13,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 
 @Repository
 public class UserDao {
@@ -144,6 +146,22 @@ public class UserDao {
                 (rs, rowNum) -> rs.getLong("id"),
                 memberId);
         return !rows.isEmpty();
+    }
+
+    public OptionalLong findMemberCredentialVersion(String username) {
+        try {
+            Long version = jdbcTemplate.queryForObject(
+                    "SELECT credential_version FROM members WHERE nickname = ?",
+                    Long.class,
+                    username);
+            return version == null ? OptionalLong.empty() : OptionalLong.of(version.longValue());
+        } catch (EmptyResultDataAccessException ex) {
+            // A deleted member must not keep an authenticated session alive.
+            return OptionalLong.of(-1L);
+        } catch (BadSqlGrammarException ex) {
+            // Older lightweight test schemas do not have V47 yet.
+            return OptionalLong.empty();
+        }
     }
 
     /**

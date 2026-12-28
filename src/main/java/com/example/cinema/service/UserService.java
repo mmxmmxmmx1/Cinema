@@ -142,16 +142,20 @@ public class UserService {
         }
     }
 
+    @Transactional
     public String issueMemberPasswordResetToken(String username) {
         String safeUsername = normalizeUsername(username);
         validateAccountName(safeUsername);
-        cleanupExpiredResetTokens();
 
         User member = userDao.findMemberByUsername(safeUsername).orElse(null);
         if (member == null) {
             // Do not reveal whether account exists to avoid user enumeration.
             return null;
         }
+        if (!userDao.lockMemberById(member.getId())) {
+            return null;
+        }
+        cleanupExpiredResetTokens();
 
         String token = generateResetToken();
         Instant expiresAt = AppClock.nowInstant().plus(RESET_TOKEN_EXPIRE_MINUTES, ChronoUnit.MINUTES);
@@ -185,6 +189,9 @@ public class UserService {
         if (isResetTokenStoreEnabled()) {
             User member = userDao.findMemberByUsername(safeUsername).orElse(null);
             if (member == null) {
+                throw invalidResetToken();
+            }
+            if (!userDao.lockMemberById(member.getId())) {
                 throw invalidResetToken();
             }
             memberId = member.getId();
@@ -230,6 +237,9 @@ public class UserService {
 
         User member = userDao.findMemberByUsername(safeUsername)
                 .orElseThrow(() -> new UserRegistrationException("找不到會員帳號"));
+        if (!userDao.lockMemberById(member.getId())) {
+            throw new UserRegistrationException("找不到會員帳號");
+        }
 
         if (!passwordEncoder.matches(currentPassword, member.getPassword())) {
             throw new UserRegistrationException("目前密碼不正確");
@@ -281,7 +291,7 @@ public class UserService {
     private void updateMemberPassword(String username, String newPassword) {
         String hash = passwordEncoder.encode(newPassword);
         int updated = jdbcTemplate.update(
-                "UPDATE members SET password = ? WHERE nickname = ?",
+                "UPDATE members SET password = ?, credential_version = credential_version + 1 WHERE nickname = ?",
                 hash,
                 username);
         if (updated <= 0) {

@@ -20,6 +20,7 @@ import com.example.cinema.service.MovieService;
 import com.example.cinema.service.EmployeeAdminService;
 import com.example.cinema.service.OperationsDashboardService;
 import com.example.cinema.service.OrderMaintenanceService;
+import com.example.cinema.exception.ServiceUnavailableException;
 
 @Controller
 @RequestMapping("/employee/admin")
@@ -148,8 +149,12 @@ public class EmployeeAdminController {
 
     @PostMapping("/tools/expire-orders")
     public String expirePendingOrders(RedirectAttributes redirectAttributes) {
-        orderMaintenanceService.expireTimedOutPendingOrders();
-        redirectAttributes.addFlashAttribute("success", "已執行逾時訂單檢查。");
+        try {
+            int expired = orderMaintenanceService.expireTimedOutPendingOrdersAndCount();
+            redirectAttributes.addFlashAttribute("success", "已執行逾時訂單檢查，共處理 " + expired + " 筆。");
+        } catch (ServiceUnavailableException ex) {
+            redirectAttributes.addFlashAttribute("error", ex.getMessage());
+        }
         return "redirect:/employee/admin/tools";
     }
 
@@ -182,8 +187,12 @@ public class EmployeeAdminController {
 
     @PostMapping("/tools/purge-notifications")
     public String purgeNotifications(RedirectAttributes redirectAttributes) {
-        memberNotificationService.purgeExpiredNotifications();
-        redirectAttributes.addFlashAttribute("success", "已執行通知過期清理。");
+        try {
+            int deleted = memberNotificationService.purgeExpiredNotificationsAndCount();
+            redirectAttributes.addFlashAttribute("success", "已執行通知過期清理，共刪除 " + deleted + " 筆。");
+        } catch (ServiceUnavailableException ex) {
+            redirectAttributes.addFlashAttribute("error", ex.getMessage());
+        }
         return "redirect:/employee/admin/tools";
     }
 

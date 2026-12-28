@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 
 import com.example.cinema.config.AppClock;
 import com.example.cinema.dao.UserDao;
+import com.example.cinema.exception.ServiceUnavailableException;
 import com.example.cinema.dto.MemberNotificationResponse;
 import com.example.cinema.exception.TicketPurchaseRuleViolationException;
 import com.example.cinema.model.User;
@@ -175,19 +176,35 @@ public class MemberNotificationService {
     }
 
     @Scheduled(fixedDelayString = "${app.notification.cleanup-ms:3600000}")
+    void scheduledNotificationCleanup() {
+        try {
+            purgeExpiredNotificationsAndCount();
+        } catch (RuntimeException ex) {
+            log.warn("Skip notification cleanup sweep: {}", safeMessage(ex));
+        }
+    }
+
     public void purgeExpiredNotifications() {
+        purgeExpiredNotificationsAndCount();
+    }
+
+    public int purgeExpiredNotificationsAndCount() {
         Instant cutoff = notificationCutoff();
         try {
-            int deleted = jdbcTemplate.update(
+            return jdbcTemplate.update(
                     "DELETE FROM notifications WHERE created_at < ?",
                     Timestamp.from(cutoff));
-            if (deleted > 0) {
-                log.info("Purged {} expired notifications older than {} day(s).", deleted, retentionDays);
-            }
         } catch (DataAccessException ex) {
-            // Some test profiles intentionally do not initialize DB schema.
-            log.debug("Skip notification cleanup sweep: {}", ex.getMessage());
+            throw new ServiceUnavailableException("通知清理暫時無法執行。", ex);
         }
+    }
+
+    private static String safeMessage(RuntimeException ex) {
+        if (ex == null || ex.getMessage() == null || ex.getMessage().isBlank()) {
+            return "database unavailable";
+        }
+        String message = ex.getMessage().trim();
+        return message.length() <= 300 ? message : message.substring(0, 300);
     }
 
     private MemberNotificationResponse toDto(Map<String, Object> row) {

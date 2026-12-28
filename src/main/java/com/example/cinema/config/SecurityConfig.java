@@ -363,7 +363,11 @@ public class SecurityConfig {
                             HttpSession session = request.getSession(true);
                             loginAttemptService.registerSuccess(SessionService.Realm.MEMBER, username);
                             loginAttemptService.registerSuccess(SessionService.Realm.MEMBER, clientIp);
-                            sessionService.establishSession(session, SessionService.Realm.MEMBER);
+                            long credentialVersion = userDao.findMemberCredentialVersion(username).orElse(0L);
+                            sessionService.establishSession(
+                                    session,
+                                    SessionService.Realm.MEMBER,
+                                    credentialVersion);
                             sessionService.resetAttempts(session, SessionService.Realm.MEMBER);
                             refreshCsrfCookie(request, response);
                             handleMemberPostLogin(session, authentication);

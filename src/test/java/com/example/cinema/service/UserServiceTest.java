@@ -179,6 +179,7 @@ class UserServiceTest {
     @Test
     void issueMemberPasswordResetToken_ShouldReturnTokenWhenMemberExists() {
         when(userDao.findMemberByUsername(TEST_USERNAME)).thenReturn(Optional.of(testUser));
+        when(userDao.lockMemberById(USER_ID)).thenReturn(true);
 
         String token = userService.issueMemberPasswordResetToken(TEST_USERNAME);
 
@@ -199,6 +200,7 @@ class UserServiceTest {
     @Test
     void issueMemberPasswordResetToken_ShouldReturnRetriedTokenAfterCollision() {
         when(userDao.findMemberByUsername(TEST_USERNAME)).thenReturn(Optional.of(testUser));
+        when(userDao.lockMemberById(USER_ID)).thenReturn(true);
         when(jdbcTemplate.queryForObject(
                 contains("SELECT COUNT(*) FROM member_password_reset_tokens"),
                 eq(Integer.class)))
@@ -229,8 +231,9 @@ class UserServiceTest {
     @Test
     void resetMemberPasswordWithToken_ShouldUpdatePassword() {
         when(userDao.findMemberByUsername(TEST_USERNAME)).thenReturn(Optional.of(testUser));
+        when(userDao.lockMemberById(USER_ID)).thenReturn(true);
         when(jdbcTemplate.update(
-                eq("UPDATE members SET password = ? WHERE nickname = ?"),
+                eq("UPDATE members SET password = ?, credential_version = credential_version + 1 WHERE nickname = ?"),
                 anyString(),
                 eq(TEST_USERNAME)))
                 .thenReturn(1);
@@ -239,7 +242,7 @@ class UserServiceTest {
         userService.resetMemberPasswordWithToken(TEST_USERNAME, token, "newPassword123");
 
         verify(jdbcTemplate).update(
-                eq("UPDATE members SET password = ? WHERE nickname = ?"),
+                eq("UPDATE members SET password = ?, credential_version = credential_version + 1 WHERE nickname = ?"),
                 anyString(),
                 eq(TEST_USERNAME));
     }
@@ -247,10 +250,11 @@ class UserServiceTest {
     @Test
     void changeMemberPassword_ShouldValidateCurrentPasswordAndUpdate() {
         when(userDao.findMemberByUsername(TEST_USERNAME)).thenReturn(Optional.of(testUser));
+        when(userDao.lockMemberById(USER_ID)).thenReturn(true);
         when(passwordEncoder.matches("password123", ENCODED_PASSWORD)).thenReturn(true);
         when(passwordEncoder.matches("newPassword123", ENCODED_PASSWORD)).thenReturn(false);
         when(jdbcTemplate.update(
-                eq("UPDATE members SET password = ? WHERE nickname = ?"),
+                eq("UPDATE members SET password = ?, credential_version = credential_version + 1 WHERE nickname = ?"),
                 anyString(),
                 eq(TEST_USERNAME)))
                 .thenReturn(1);
@@ -258,7 +262,7 @@ class UserServiceTest {
         userService.changeMemberPassword(TEST_USERNAME, "password123", "newPassword123");
 
         verify(jdbcTemplate).update(
-                eq("UPDATE members SET password = ? WHERE nickname = ?"),
+                eq("UPDATE members SET password = ?, credential_version = credential_version + 1 WHERE nickname = ?"),
                 anyString(),
                 eq(TEST_USERNAME));
     }
@@ -266,6 +270,7 @@ class UserServiceTest {
     @Test
     void changeMemberPassword_ShouldRejectWrongCurrentPassword() {
         when(userDao.findMemberByUsername(TEST_USERNAME)).thenReturn(Optional.of(testUser));
+        when(userDao.lockMemberById(USER_ID)).thenReturn(true);
         when(passwordEncoder.matches("wrong", ENCODED_PASSWORD)).thenReturn(false);
 
         UserRegistrationException ex = assertThrows(
@@ -277,6 +282,7 @@ class UserServiceTest {
     @Test
     void changeMemberPassword_ShouldRevokeAllActiveResetTokens() {
         when(userDao.findMemberByUsername(TEST_USERNAME)).thenReturn(Optional.of(testUser));
+        when(userDao.lockMemberById(USER_ID)).thenReturn(true);
         when(passwordEncoder.matches("password123", ENCODED_PASSWORD)).thenReturn(true);
         when(passwordEncoder.matches("newPassword123", ENCODED_PASSWORD)).thenReturn(false);
         when(jdbcTemplate.queryForObject(
@@ -284,7 +290,7 @@ class UserServiceTest {
                 eq(Integer.class)))
                 .thenReturn(0);
         when(jdbcTemplate.update(
-                eq("UPDATE members SET password = ? WHERE nickname = ?"),
+                eq("UPDATE members SET password = ?, credential_version = credential_version + 1 WHERE nickname = ?"),
                 anyString(),
                 eq(TEST_USERNAME)))
                 .thenReturn(1);

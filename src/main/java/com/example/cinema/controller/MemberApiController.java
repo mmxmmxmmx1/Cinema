@@ -1,7 +1,10 @@
 package com.example.cinema.controller;
 
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.regex.Pattern;
 import java.util.Set;
 
 import com.example.cinema.config.SecurityConfig;
@@ -10,10 +13,12 @@ import com.example.cinema.dto.MemberBooking;
 import com.example.cinema.dto.MemberRegisterRequest;
 import com.example.cinema.dto.MemberRegisterResponse;
 import com.example.cinema.dto.MemberSummary;
+import com.example.cinema.model.Movie;
 import com.example.cinema.model.User.UserType;
 import com.example.cinema.service.MemberLoyaltyService;
 import com.example.cinema.service.MemberOrderQueryService;
 import com.example.cinema.service.ApiRateLimitService;
+import com.example.cinema.service.MovieService;
 import com.example.cinema.service.SessionService;
 import com.example.cinema.service.SessionService.Realm;
 import com.example.cinema.service.UserService;
@@ -41,6 +46,9 @@ import java.time.Duration;
 @RestController
 @RequestMapping({ "/api", "/api/v1" })
 public class MemberApiController {
+
+    private static final int MAX_GUEST_WATCHLIST_SIZE = 20;
+    private static final Pattern RESOURCE_ID_PATTERN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$");
 	
     private final SessionService sessionService;
     private final MemberLoyaltyService memberLoyaltyService;
@@ -48,6 +56,8 @@ public class MemberApiController {
     private final UserService userService;
     private final ApiRateLimitService apiRateLimitService;
     private final int registerLimitPerMinute;
+    private final MovieService movieService;
+    private final int guestWatchlistLimitPerMinute;
 	
     public MemberApiController(
             SessionService sessionService,
@@ -55,13 +65,17 @@ public class MemberApiController {
             MemberOrderQueryService memberOrderQueryService,
             UserService userService,
             ApiRateLimitService apiRateLimitService,
-            @Value("${app.rate-limit.member-register-per-minute:10}") int registerLimitPerMinute) {
+            MovieService movieService,
+            @Value("${app.rate-limit.member-register-per-minute:10}") int registerLimitPerMinute,
+            @Value("${app.rate-limit.guest-watchlist-per-minute:30}") int guestWatchlistLimitPerMinute) {
         this.sessionService = sessionService;
         this.memberLoyaltyService = memberLoyaltyService;
         this.memberOrderQueryService = memberOrderQueryService;
         this.userService = userService;
         this.apiRateLimitService = apiRateLimitService;
         this.registerLimitPerMinute = Math.max(1, registerLimitPerMinute);
+        this.movieService = movieService;
+        this.guestWatchlistLimitPerMinute = Math.max(1, guestWatchlistLimitPerMinute);
     }
 
     @GetMapping("/auth/member")
@@ -104,17 +118,27 @@ public class MemberApiController {
     }
 
     @PostMapping("/guest/watchlist/{movieId}")
-    public ResponseEntity<Void> addGuestWatchlist(@PathVariable String movieId, HttpSession session) {
+    public ResponseEntity<Void> addGuestWatchlist(
+            @PathVariable String movieId,
+            HttpSession session,
+            HttpServletRequest servletRequest) {
         String safeMovieId = movieId == null ? "" : movieId.trim();
-        if (safeMovieId.isBlank()) {
+        apiRateLimitService.check(
+                "guest-watchlist-ip",
+                clientIp(servletRequest),
+                guestWatchlistLimitPerMinute,
+                Duration.ofMinutes(1));
+        if (safeMovieId.isBlank() || !RESOURCE_ID_PATTERN.matcher(safeMovieId).matches()) {
             return ResponseEntity.badRequest().build();
         }
+        Optional<Movie> movie = movieService.getMovieWithAvailability(safeMovieId);
+        if (movie.isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
 
-        @SuppressWarnings("unchecked")
-        Set<String> set = (Set<String>) session.getAttribute(sessionService.guestWatchlistKey());
-        if (set == null) {
-            set = new HashSet<>();
-            session.setAttribute(sessionService.guestWatchlistKey(), set);
+        Set<String> set = guestWatchlist(session);
+        if (!set.contains(safeMovieId) && set.size() >= MAX_GUEST_WATCHLIST_SIZE) {
+            return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).build();
         }
         set.add(safeMovieId);
         return ResponseEntity.noContent().build();
@@ -122,12 +146,7 @@ public class MemberApiController {
 
     @GetMapping("/guest/watchlist")
     public ResponseEntity<Set<String>> getGuestWatchlist(HttpSession session) {
-        @SuppressWarnings("unchecked")
-        Set<String> set = (Set<String>) session.getAttribute(sessionService.guestWatchlistKey());
-        if (set == null) {
-            set = new HashSet<>();
-        }
-        return ResponseEntity.ok(set);
+        return ResponseEntity.ok(guestWatchlist(session));
     }
 
     @GetMapping("/member/summary")
@@ -175,5 +194,23 @@ public class MemberApiController {
     private static String clientIp(HttpServletRequest request) {
         String ip = request == null ? null : request.getRemoteAddr();
         return ip == null || ip.isBlank() ? "unknown-ip" : ip.trim();
+    }
+
+    private Set<String> guestWatchlist(HttpSession session) {
+        Object raw = session.getAttribute(sessionService.guestWatchlistKey());
+        Set<String> sanitized = new LinkedHashSet<>();
+        if (raw instanceof Iterable<?> values) {
+            for (Object value : values) {
+                if (value instanceof String movieId
+                        && RESOURCE_ID_PATTERN.matcher(movieId).matches()) {
+                    sanitized.add(movieId);
+                    if (sanitized.size() == MAX_GUEST_WATCHLIST_SIZE) {
+                        break;
+                    }
+                }
+            }
+        }
+        session.setAttribute(sessionService.guestWatchlistKey(), sanitized);
+        return sanitized;
     }
 }

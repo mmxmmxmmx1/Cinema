@@ -10,12 +10,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataAccessException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import com.example.cinema.config.AppClock;
+import com.example.cinema.exception.ServiceUnavailableException;
 
 /**
  * 登入嘗試服務，追蹤失敗的登入嘗試並實施帳號鎖定機制
@@ -31,22 +32,34 @@ public class LoginAttemptService {
     private final Map<String, AttemptState> attempts = new ConcurrentHashMap<>();
     private volatile JdbcTemplate jdbcTemplate;
     private volatile Boolean dbTableAvailable;
+    private volatile boolean persistenceConfigured;
+    private volatile boolean failClosed = true;
+
+    @Value("${app.security.persistence-fail-closed:true}")
+    void setFailClosed(boolean failClosed) {
+        this.failClosed = failClosed;
+    }
 
     @Autowired(required = false)
     void setJdbcTemplate(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
+        this.persistenceConfigured = jdbcTemplate != null;
     }
 
     public LoginAttemptStatus getStatus(SessionService.Realm realm, String username) {
         NormalizedTarget target = normalizeTarget(realm, username);
-        if (isDbStoreAvailable()) {
-            try {
-                return getStatusFromDb(target);
-            } catch (DataAccessException ex) {
-                markDbUnavailable(ex);
-            }
+        if (!persistenceConfigured) {
+            return getStatusInMemory(target.key());
         }
-        return getStatusInMemory(target.key());
+        if (!ensureDbStoreAvailable()) {
+            return getStatusInMemory(target.key());
+        }
+        try {
+            return getStatusFromDb(target);
+        } catch (RuntimeException ex) {
+            markDbUnavailable(ex);
+            throw unavailable(ex);
+        }
     }
 
     /**
@@ -58,15 +71,24 @@ public class LoginAttemptService {
      */
     public LoginAttemptStatus registerFailure(SessionService.Realm realm, String username) {
         NormalizedTarget target = normalizeTarget(realm, username);
-        if (isDbStoreAvailable()) {
-            try {
-                return registerFailureInDb(realm, username, target);
-            } catch (DataAccessException ex) {
-                markDbUnavailable(ex);
-            }
+        if (!persistenceConfigured) {
+            return registerFailureInMemory(realm, username, target.key());
         }
+        if (!ensureDbStoreAvailable()) {
+            return registerFailureInMemory(realm, username, target.key());
+        }
+        try {
+            return registerFailureInDb(realm, username, target);
+        } catch (RuntimeException ex) {
+            markDbUnavailable(ex);
+            throw unavailable(ex);
+        }
+    }
 
-        String key = target.key();
+    private LoginAttemptStatus registerFailureInMemory(
+            SessionService.Realm realm,
+            String username,
+            String key) {
         logger.debug("記錄登入失敗 - 領域: {}, 用戶: {}", realm, username);
 
         AttemptState state = attempts.computeIfAbsent(key, k -> {
@@ -108,19 +130,19 @@ public class LoginAttemptService {
      */
     public void registerSuccess(SessionService.Realm realm, String username) {
         NormalizedTarget target = normalizeTarget(realm, username);
-        if (isDbStoreAvailable()) {
-            try {
-                deleteStateFromDb(target);
-                return;
-            } catch (DataAccessException ex) {
-                markDbUnavailable(ex);
-            }
+        if (!persistenceConfigured) {
+            attempts.remove(target.key());
+            return;
         }
-
-        String key = target.key();
-        AttemptState removed = attempts.remove(key);
-        if (removed != null) {
-            logger.info("登入成功，清除失敗記錄 - 領域: {}, 用戶: {}", realm, username);
+        if (!ensureDbStoreAvailable()) {
+            attempts.remove(target.key());
+            return;
+        }
+        try {
+            deleteStateFromDb(target);
+        } catch (RuntimeException ex) {
+            markDbUnavailable(ex);
+            throw unavailable(ex);
         }
     }
 
@@ -292,7 +314,7 @@ public class LoginAttemptService {
 
     private boolean isDbStoreAvailable() {
         JdbcTemplate jdbc = this.jdbcTemplate;
-        if (jdbc == null) {
+        if (!persistenceConfigured || jdbc == null) {
             return false;
         }
 
@@ -309,7 +331,7 @@ public class LoginAttemptService {
                 jdbc.queryForObject("SELECT COUNT(*) FROM login_attempt_state WHERE 1 = 0", Integer.class);
                 dbTableAvailable = true;
                 return true;
-            } catch (DataAccessException ex) {
+            } catch (RuntimeException ex) {
                 logger.debug("login_attempt_state 尚未就緒，改用記憶體登入嘗試追蹤。", ex);
                 dbTableAvailable = false;
                 return false;
@@ -317,9 +339,25 @@ public class LoginAttemptService {
         }
     }
 
-    private void markDbUnavailable(DataAccessException ex) {
-        logger.debug("登入嘗試持久化查詢失敗，切回記憶體模式：{}", ex.getMessage());
+    private void markDbUnavailable(RuntimeException ex) {
+        logger.debug("登入嘗試持久化查詢失敗，拒絕登入：{}", ex.getMessage());
         dbTableAvailable = false;
+    }
+
+    private boolean ensureDbStoreAvailable() {
+        if (!isDbStoreAvailable()) {
+            if (failClosed) {
+                throw unavailable(null);
+            }
+            return false;
+        }
+        return true;
+    }
+
+    private ServiceUnavailableException unavailable(RuntimeException cause) {
+        return cause == null
+                ? new ServiceUnavailableException("登入防護服務暫時無法使用，請稍後再試。")
+                : new ServiceUnavailableException("登入防護服務暫時無法使用，請稍後再試。", cause);
     }
 
     private record NormalizedTarget(String key, String realm, String username) {
@@ -335,7 +373,7 @@ public class LoginAttemptService {
                         toTimestamp(staleCutoff),
                         toTimestamp(staleCutoff));
                 return;
-            } catch (DataAccessException ex) {
+            } catch (RuntimeException ex) {
                 markDbUnavailable(ex);
             }
         }
