@@ -9,6 +9,7 @@ import java.util.Properties;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 @DisplayName("資料庫逾時設定")
@@ -32,5 +33,21 @@ class DataSourceTimeoutConfigurationTest {
                 properties.getProperty("spring.datasource.hikari.data-source-properties.connectTimeout"));
         assertEquals("${DB_SOCKET_TIMEOUT_MS:5000}",
                 properties.getProperty("spring.datasource.hikari.data-source-properties.socketTimeout"));
+    }
+
+    @ParameterizedTest(name = "{0} 的資料庫 fallback 應為 {1}")
+    @CsvSource({
+            "dev, false",
+            "demo, true",
+            "prod, false"
+    })
+    void shouldKeepFallbackLimitedToDemoProfile(String profile, boolean expected) throws IOException {
+        Properties properties = new Properties();
+        try (InputStream input = getClass().getResourceAsStream("/application-" + profile + ".properties")) {
+            assertNotNull(input, "找不到設定檔：" + profile);
+            properties.load(input);
+        }
+
+        assertEquals(String.valueOf(expected), properties.getProperty("app.data-access.fallback-enabled"));
     }
 }

@@ -63,12 +63,8 @@ public class MemberOrderQueryService {
         User member = loadMember(memberUsername);
         int safeLimit = Math.max(1, Math.min(20, limit));
         Instant now = AppClock.nowInstant();
-        List<PaidOrderRow> rows = paidRows(member.getId());
+        List<PaidOrderRow> rows = paidRows(member.getId(), now, true, safeLimit);
         return rows.stream()
-                .filter(row -> row.showStartAt() != null)
-                .filter(row -> isUpcomingOrInProgress(row, now))
-                .sorted(Comparator.comparing(PaidOrderRow::showStartAt))
-                .limit(safeLimit)
                 .map(PaidOrderRow::summary)
                 .toList();
     }
@@ -77,12 +73,8 @@ public class MemberOrderQueryService {
         User member = loadMember(memberUsername);
         int safeLimit = Math.max(1, Math.min(20, limit));
         Instant now = AppClock.nowInstant();
-        List<PaidOrderRow> rows = paidRows(member.getId());
+        List<PaidOrderRow> rows = paidRows(member.getId(), now, false, safeLimit);
         return rows.stream()
-                .filter(row -> row.showStartAt() != null)
-                .filter(row -> !isUpcomingOrInProgress(row, now))
-                .sorted(Comparator.comparing(PaidOrderRow::showStartAt).reversed())
-                .limit(safeLimit)
                 .map(PaidOrderRow::summary)
                 .toList();
     }
@@ -156,6 +148,15 @@ public class MemberOrderQueryService {
 
     private List<PaidOrderRow> paidRows(long memberId) {
         return orderDao.findPaidSummariesByMember(memberId, 200).stream()
+                .map(row -> {
+                    OrderSummaryResponse summary = toSummary(row);
+                    return new PaidOrderRow(summary, summary.showStartAt(), row.durationMinutes());
+                })
+                .toList();
+    }
+
+    private List<PaidOrderRow> paidRows(long memberId, Instant now, boolean active, int limit) {
+        return orderDao.findPaidSummariesByMemberAndWindow(memberId, now, active, limit).stream()
                 .map(row -> {
                     OrderSummaryResponse summary = toSummary(row);
                     return new PaidOrderRow(summary, summary.showStartAt(), row.durationMinutes());

@@ -2,9 +2,7 @@ package com.example.cinema.service;
 
 import java.time.LocalTime;
 import java.time.LocalDate;
-import java.time.ZonedDateTime;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -21,27 +19,20 @@ import com.example.cinema.exception.ServiceUnavailableException;
 import com.example.cinema.exception.TicketPurchaseRuleViolationException;
 import com.example.cinema.model.Movie;
 import com.example.cinema.model.SeatLayout;
-import com.example.cinema.model.SeatStatus;
 import com.example.cinema.model.Showtime;
 import com.example.cinema.model.ShowtimeDetails;
 
 @Service
 public class MovieService {
 
-    private static final int ROW_COUNT = 12;
-    private static final int COLUMN_COUNT = 8;
-    private static final LocalTime BOOKING_OPEN_TIME = LocalTime.of(7, 0);
-    private static final LocalTime BOOKING_WARNING_TIME = LocalTime.of(22, 40);
-    private static final LocalTime BOOKING_CLOSE_TIME = LocalTime.of(22, 45);
-    private static final LocalTime OPERATIONAL_DAY_START = LocalTime.of(5, 0);
     private static final Pattern RESOURCE_ID_PATTERN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$");
 
     private final Map<String, Movie> fallbackCatalog;
-    @Value("${app.order.pending-timeout-minutes:15}")
-    private int pendingTimeoutMinutes;
-    @Value("${app.data-access.fallback-enabled:false}")
     private boolean fallbackEnabled;
     private JdbcTemplate jdbcTemplate;
+    private BookingWindowService bookingWindowService = new BookingWindowService();
+    private SeatAvailabilityService seatAvailabilityService = new SeatAvailabilityService();
+    private MovieScheduleService movieScheduleService = new MovieScheduleService();
 
     public MovieService() {
         List<Movie> seeds = List.of(
@@ -154,17 +145,49 @@ public class MovieService {
     @Autowired(required = false)
     void setJdbcTemplate(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
+        this.seatAvailabilityService.configureJdbcTemplate(jdbcTemplate);
+        this.movieScheduleService.configureJdbcTemplate(jdbcTemplate);
+    }
+
+    @Autowired(required = false)
+    void setBookingWindowService(BookingWindowService bookingWindowService) {
+        if (bookingWindowService != null) {
+            this.bookingWindowService = bookingWindowService;
+        }
+    }
+
+    @Autowired(required = false)
+    void setSeatAvailabilityService(SeatAvailabilityService seatAvailabilityService) {
+        if (seatAvailabilityService != null) {
+            this.seatAvailabilityService = seatAvailabilityService;
+            this.seatAvailabilityService.configureJdbcTemplate(jdbcTemplate);
+            this.seatAvailabilityService.configureFallbackEnabled(fallbackEnabled);
+        }
+    }
+
+    @Autowired(required = false)
+    void setMovieScheduleService(MovieScheduleService movieScheduleService) {
+        if (movieScheduleService != null) {
+            this.movieScheduleService = movieScheduleService;
+            this.movieScheduleService.configureJdbcTemplate(jdbcTemplate);
+            this.movieScheduleService.configureFallbackEnabled(fallbackEnabled);
+        }
+    }
+
+    @Value("${app.data-access.fallback-enabled:false}")
+    void setFallbackEnabledFromProperty(boolean fallbackEnabled) {
+        setFallbackEnabled(fallbackEnabled);
     }
 
     void setFallbackEnabled(boolean fallbackEnabled) {
         this.fallbackEnabled = fallbackEnabled;
+        this.seatAvailabilityService.configureFallbackEnabled(fallbackEnabled);
+        this.movieScheduleService.configureFallbackEnabled(fallbackEnabled);
     }
 
     public List<Movie> getMovies() {
         Map<String, Movie> catalog = effectiveCatalog();
-        Map<String, List<ShowtimeOverrideRow>> overrides = loadOverridesByMovieIds(catalog.keySet());
-        return catalog.values().stream()
-                .map(movie -> movieWithOverrides(movie, overrides.get(movie.getId())))
+        return movieScheduleService.applyOverrides(catalog).values().stream()
                 .map(this::enrichMovie)
                 .collect(Collectors.toList());
     }
@@ -184,12 +207,12 @@ public class MovieService {
         }
 
         Map<String, Movie> catalog = effectiveCatalog();
-        Map<String, List<ShowtimeOverrideRow>> overrides = loadOverridesByMovieIds(requestedIds);
+        Map<String, Movie> configuredCatalog = movieScheduleService.applyOverrides(catalog);
         Map<String, Movie> snapshot = new LinkedHashMap<>();
         for (String movieId : requestedIds) {
-            Movie movie = catalog.get(movieId);
+            Movie movie = configuredCatalog.get(movieId);
             if (movie != null) {
-                snapshot.put(movieId, movieWithOverrides(movie, overrides.get(movieId)));
+                snapshot.put(movieId, movie);
             }
         }
         return Collections.unmodifiableMap(snapshot);
@@ -197,25 +220,22 @@ public class MovieService {
 
     public Optional<Movie> getMovieWithAvailability(String movieId) {
         Map<String, Movie> catalog = effectiveCatalog();
-        Map<String, List<ShowtimeOverrideRow>> overrides = loadOverridesByMovieIds(Collections.singleton(movieId));
-        return Optional.ofNullable(catalog.get(movieId))
-                .map(movie -> movieWithOverrides(movie, overrides.get(movie.getId())))
+        Map<String, Movie> configuredCatalog = movieScheduleService.applyOverrides(catalog);
+        return Optional.ofNullable(configuredCatalog.get(movieId))
                 .map(this::enrichMovie);
     }
 
     public Optional<Movie> getMovieWithUpcomingShowtimes(String movieId) {
         Map<String, Movie> catalog = effectiveCatalog();
-        Map<String, List<ShowtimeOverrideRow>> overrides = loadOverridesByMovieIds(Collections.singleton(movieId));
-        return Optional.ofNullable(catalog.get(movieId))
-                .map(movie -> movieWithOverrides(movie, overrides.get(movie.getId())))
+        Map<String, Movie> configuredCatalog = movieScheduleService.applyOverrides(catalog);
+        return Optional.ofNullable(configuredCatalog.get(movieId))
                 .map(this::enrichMovieForCustomer);
     }
 
     public Optional<Showtime> getShowtime(String movieId, String showtimeId) {
         Map<String, Movie> catalog = effectiveCatalog();
-        Map<String, List<ShowtimeOverrideRow>> overrides = loadOverridesByMovieIds(Collections.singleton(movieId));
-        return Optional.ofNullable(catalog.get(movieId))
-                .map(movie -> movieWithOverrides(movie, overrides.get(movie.getId())))
+        Map<String, Movie> configuredCatalog = movieScheduleService.applyOverrides(catalog);
+        return Optional.ofNullable(configuredCatalog.get(movieId))
                 .flatMap(movie -> movie.getShowtimes().stream()
                         .filter(showtime -> showtime.getId().equals(showtimeId))
                         .findFirst());
@@ -234,10 +254,7 @@ public class MovieService {
         if (movie == null) {
             return List.of();
         }
-        Movie configured = movieWithOverrides(movie, loadOverridesByMovieIds(Collections.singleton(movieId)).get(movieId));
-        return configured.getShowtimes().stream()
-                .sorted(Comparator.comparing(s -> normalizeShowtimeTime(LocalTime.parse(s.getStartTime()))))
-                .toList();
+        return movieScheduleService.listConfiguredShowtimes(movie);
     }
 
     public List<MovieAdminItem> listMovieAdminItems() {
@@ -291,7 +308,7 @@ public class MovieService {
         String safeOperator = operator == null || operator.isBlank() ? "unknown" : operator.trim();
 
         if (!enabled) {
-            assertMovieCanBeDisabled(safeMovieId);
+            movieScheduleService.assertMovieCanBeDisabled(safeMovieId);
         }
 
         boolean updated = false;
@@ -299,16 +316,22 @@ public class MovieService {
         if (jdbcTemplate != null) {
             try {
                 if (enabled) {
-                    lockSchedule();
+                    movieScheduleService.lockSchedule();
                 }
                 jdbcTemplate.update(
                         "INSERT INTO movie_catalog (movie_id, title, subtitle, poster_url, carousel_image_url, description, enabled, sort_order) " +
                                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
                                 "ON DUPLICATE KEY UPDATE " +
-                                "title = VALUES(title), subtitle = VALUES(subtitle), poster_url = VALUES(poster_url), " +
-                                "carousel_image_url = VALUES(carousel_image_url), description = VALUES(description), " +
-                                "enabled = VALUES(enabled), sort_order = VALUES(sort_order)",
+                                "title = ?, subtitle = ?, poster_url = ?, carousel_image_url = ?, description = ?, " +
+                                "enabled = ?, sort_order = ?",
                         safeMovieId,
+                        safeTitle,
+                        safeSubtitle,
+                        safePosterUrl,
+                        safeCarouselImageUrl,
+                        safeDescription,
+                        enabled ? 1 : 0,
+                        safeSortOrder,
                         safeTitle,
                         safeSubtitle,
                         safePosterUrl,
@@ -318,7 +341,7 @@ public class MovieService {
                         safeSortOrder);
                 updated = true;
                 if (enabled) {
-                    assertActiveScheduleHasNoConflicts();
+                    movieScheduleService.assertActiveScheduleHasNoConflicts(getMovies());
                 }
             } catch (DataAccessException ex) {
                 if (!fallbackEnabled) {
@@ -367,9 +390,9 @@ public class MovieService {
         String safeOperator = operator == null || operator.isBlank() ? "unknown" : operator.trim();
 
         if (!enabled) {
-            assertMovieCanBeDisabled(safeMovieId);
+            movieScheduleService.assertMovieCanBeDisabled(safeMovieId);
         } else if (jdbcTemplate != null) {
-            lockScheduleAndMovie(safeMovieId, false);
+            movieScheduleService.lockScheduleAndMovie(safeMovieId, false);
         }
 
         boolean updated = false;
@@ -383,7 +406,7 @@ public class MovieService {
                         safeMovieId);
                 updated = count > 0;
                 if (updated && enabled) {
-                    assertActiveScheduleHasNoConflicts();
+                    movieScheduleService.assertActiveScheduleHasNoConflicts(getMovies());
                 }
             } catch (DataAccessException ex) {
                 databaseUnavailable = true;
@@ -469,36 +492,16 @@ public class MovieService {
         String safeAuditorium = normalizeAuditorium(auditorium);
         String safeOperator = operator == null || operator.isBlank() ? "unknown" : operator.trim();
 
-        if (jdbcTemplate == null) {
-            throw new IllegalStateException("資料庫尚未就緒，無法寫入場次。");
-        }
-        lockScheduleAndMovie(safeMovieId, true);
-
-        getShowtime(safeMovieId, safeShowtimeId).ifPresent(current -> {
-            boolean changed = !safeStartTime.equals(current.getStartTime())
-                    || safeDuration != current.getDurationMinutes()
-                    || !safeAuditorium.equals(current.getAuditorium());
-            if (changed) {
-                assertNoActiveTickets(safeMovieId, safeShowtimeId);
-            }
-        });
-        assertNoShowtimeConflict(
+        Showtime current = getShowtime(safeMovieId, safeShowtimeId).orElse(null);
+        movieScheduleService.saveShowtimeOverride(
                 safeMovieId,
                 safeShowtimeId,
                 safeStartTime,
                 safeDuration,
-                safeAuditorium);
-
-        int updated = jdbcTemplate.update(
-                "UPDATE showtime_overrides SET start_time = ?, duration_minutes = ?, auditorium = ?, enabled = 1, updated_by = ? " +
-                        "WHERE movie_id = ? AND showtime_id = ?",
-                safeStartTime, safeDuration, safeAuditorium, safeOperator, safeMovieId, safeShowtimeId);
-        if (updated == 0) {
-            jdbcTemplate.update(
-                    "INSERT INTO showtime_overrides (movie_id, showtime_id, start_time, duration_minutes, auditorium, enabled, updated_by) " +
-                            "VALUES (?, ?, ?, ?, ?, 1, ?)",
-                    safeMovieId, safeShowtimeId, safeStartTime, safeDuration, safeAuditorium, safeOperator);
-        }
+                safeAuditorium,
+                safeOperator,
+                current,
+                getMovies());
     }
 
     private Map<String, Movie> effectiveCatalog() {
@@ -567,20 +570,7 @@ public class MovieService {
         String safeMovieId = normalizeId(movieId, "movieId");
         String safeShowtimeId = normalizeId(showtimeId, "showtimeId");
         String safeOperator = operator == null || operator.isBlank() ? "unknown" : operator.trim();
-        if (jdbcTemplate == null) {
-            throw new IllegalStateException("資料庫尚未就緒，無法更新場次。");
-        }
-        lockScheduleAndMovie(safeMovieId, true);
-        assertNoActiveTickets(safeMovieId, safeShowtimeId);
-        int updated = jdbcTemplate.update(
-                "UPDATE showtime_overrides SET enabled = 0, updated_by = ? WHERE movie_id = ? AND showtime_id = ?",
-                safeOperator, safeMovieId, safeShowtimeId);
-        if (updated == 0) {
-            jdbcTemplate.update(
-                    "INSERT INTO showtime_overrides (movie_id, showtime_id, start_time, duration_minutes, auditorium, enabled, updated_by) " +
-                            "VALUES (?, ?, '00:00', 120, '未設定', 0, ?)",
-                    safeMovieId, safeShowtimeId, safeOperator);
-        }
+        movieScheduleService.disableShowtime(safeMovieId, safeShowtimeId, safeOperator);
     }
 
     @Transactional
@@ -653,15 +643,15 @@ public class MovieService {
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Showtime not found for movie " + movieId + " and id " + showtimeId));
 
-        List<SeatStatus> seats = generateSeats(movieId, showtimeId);
-        SeatLayout layout = new SeatLayout(showtimeId, ROW_COUNT, COLUMN_COUNT, seats);
+        SeatLayout layout = seatAvailabilityService.getSeatLayout(
+                movieId,
+                showtimeId,
+                resolveShowStartInstant(showtime));
         return new ShowtimeDetails(showtime, layout);
     }
 
     public LocalDate currentOperationalDate() {
-        LocalDate today = AppClock.today();
-        LocalTime now = AppClock.nowLocalTime();
-        return now.isBefore(OPERATIONAL_DAY_START) ? today.minusDays(1) : today;
+        return bookingWindowService.currentOperationalDate();
     }
 
     // Resolve screening start instant for current operational day.
@@ -671,64 +661,42 @@ public class MovieService {
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Showtime not found for movie " + movieId + " and id " + showtimeId));
 
-        return resolveShowStartInstant(showtime);
+        return bookingWindowService.resolveShowStartInstant(showtime);
     }
 
     public Instant resolveShowStartInstant(Showtime showtime) {
-        if (showtime == null) {
-            throw new IllegalArgumentException("Showtime is required");
-        }
-        LocalTime start = LocalTime.parse(showtime.getStartTime());
-        LocalDate operationalDate = currentOperationalDate();
-        LocalDate showDate = start.isBefore(OPERATIONAL_DAY_START) ? operationalDate.plusDays(1) : operationalDate;
-
-        return ZonedDateTime.of(showDate, start, AppClock.zoneId()).toInstant();
+        return bookingWindowService.resolveShowStartInstant(showtime);
     }
 
     public boolean isShowtimeOpenForPurchase(String movieId, String showtimeId) {
         try {
-            if (!isBookingWindowOpenNow()) {
-                return false;
-            }
-            return resolveShowStartInstant(movieId, showtimeId).isAfter(AppClock.nowInstant());
+            return bookingWindowService.isShowtimeOpenForPurchase(getShowtime(movieId, showtimeId).orElse(null));
         } catch (IllegalArgumentException ex) {
             return false;
         }
     }
 
     public boolean isBookingWindowOpenNow() {
-        return isBookingWindowOpen(AppClock.nowLocalTime());
+        return bookingWindowService.isBookingWindowOpenNow();
     }
 
     public BookingWindowStatus getBookingWindowStatus() {
-        LocalTime now = AppClock.nowLocalTime();
-        boolean open = isBookingWindowOpen(now);
-        boolean warning = isBookingWarning(now);
-        String message = "";
-        if (warning) {
-            message = "提醒：22:45 將強制停止訂票，請於 22:45 前完成付款。";
-        } else if (!open) {
-            if (now.isBefore(BOOKING_OPEN_TIME)) {
-                message = "目前尚未開放訂票（每日 07:00 開放）。";
-            } else {
-                message = "今日訂票已於 22:45 截止，請明日 07:00 再次訂購。";
-            }
-        }
-        return new BookingWindowStatus(open, warning, now, BOOKING_OPEN_TIME, BOOKING_CLOSE_TIME, message);
+        BookingWindowService.BookingWindowState state = bookingWindowService.getBookingWindowStatus();
+        return new BookingWindowStatus(
+                state.bookingOpen(),
+                state.warning(),
+                state.now(),
+                state.openTime(),
+                state.closeTime(),
+                state.message());
     }
 
     boolean isBookingWindowOpen(LocalTime now) {
-        if (now == null) {
-            return false;
-        }
-        return !now.isBefore(BOOKING_OPEN_TIME) && now.isBefore(BOOKING_CLOSE_TIME);
+        return bookingWindowService.isBookingWindowOpen(now);
     }
 
     boolean isBookingWarning(LocalTime now) {
-        if (now == null) {
-            return false;
-        }
-        return !now.isBefore(BOOKING_WARNING_TIME) && now.isBefore(BOOKING_CLOSE_TIME);
+        return bookingWindowService.isBookingWarning(now);
     }
 
     private Movie enrichMovie(Movie movie) {
@@ -784,83 +752,6 @@ public class MovieService {
         return upcoming;
     }
 
-    private Movie movieWithOverrides(Movie movie, List<ShowtimeOverrideRow> overrides) {
-        if (movie == null) {
-            return movie;
-        }
-        Map<String, Showtime> map = new LinkedHashMap<>();
-        for (Showtime showtime : movie.getShowtimes()) {
-            map.put(showtime.getId(), showtime);
-        }
-
-        if (overrides != null) {
-            for (ShowtimeOverrideRow row : overrides) {
-                String showtimeId = row.showtimeId();
-                if (!row.enabled()) {
-                    map.remove(showtimeId);
-                    continue;
-                }
-                map.put(
-                        showtimeId,
-                        new Showtime(
-                                showtimeId,
-                                row.startTime(),
-                                row.durationMinutes(),
-                                row.auditorium()));
-            }
-        }
-
-        List<Showtime> result = map.values().stream()
-                .sorted(Comparator.comparing(s -> normalizeShowtimeTime(LocalTime.parse(s.getStartTime()))))
-                .toList();
-        return new Movie(
-                movie.getId(),
-                movie.getTitle(),
-                movie.getSubtitle(),
-                movie.getPosterUrl(),
-                movie.getCarouselImageUrl(),
-                movie.getDescription(),
-                result);
-    }
-
-    private Map<String, List<ShowtimeOverrideRow>> loadOverridesByMovieIds(Collection<String> movieIds) {
-        Map<String, List<ShowtimeOverrideRow>> overridesByMovie = new HashMap<>();
-        if (jdbcTemplate == null || movieIds == null || movieIds.isEmpty()) {
-            return overridesByMovie;
-        }
-        List<String> ids = movieIds.stream()
-                .filter(Objects::nonNull)
-                .filter(id -> !id.isBlank())
-                .distinct()
-                .toList();
-        if (ids.isEmpty()) {
-            return overridesByMovie;
-        }
-
-        String placeholders = String.join(",", Collections.nCopies(ids.size(), "?"));
-        String sql = "SELECT movie_id, showtime_id, start_time, duration_minutes, auditorium, enabled " +
-                "FROM showtime_overrides WHERE movie_id IN (" + placeholders + ")";
-        try {
-            List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, ids.toArray());
-            for (Map<String, Object> row : rows) {
-                String movieId = String.valueOf(row.get("movie_id"));
-                ShowtimeOverrideRow override = new ShowtimeOverrideRow(
-                        String.valueOf(row.get("showtime_id")),
-                        String.valueOf(row.get("start_time")),
-                        ((Number) row.get("duration_minutes")).intValue(),
-                        String.valueOf(row.get("auditorium")),
-                        databaseBoolean(row.get("enabled")));
-                overridesByMovie.computeIfAbsent(movieId, ignored -> new ArrayList<>()).add(override);
-            }
-        } catch (DataAccessException ex) {
-            if (!fallbackEnabled) {
-                throw new ServiceUnavailableException("場次設定暫時無法讀取。", ex);
-            }
-            return Map.of();
-        }
-        return overridesByMovie;
-    }
-
     private List<Map<String, Object>> loadMovieShowtimeRows() {
         return jdbcTemplate.queryForList(
                 "SELECT movie_id, showtime_id, start_time, duration_minutes, auditorium, sort_order " +
@@ -896,150 +787,6 @@ public class MovieService {
                 throw new ServiceUnavailableException("電影管理資料暫時無法讀取。", ex);
             }
             return Optional.empty();
-        }
-    }
-
-    private void assertNoActiveTickets(String movieId, String showtimeId) {
-        try {
-            Integer count = jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM member_tickets " +
-                            "WHERE movie_id = ? AND showtime_id = ? AND show_start_at > ?",
-                    Integer.class,
-                    movieId,
-                    showtimeId,
-                    java.sql.Timestamp.from(AppClock.nowInstant()));
-            if (count != null && count.intValue() > 0) {
-                throw new IllegalStateException("此場次已有有效訂單或鎖位，無法修改或停用。");
-            }
-        } catch (DataAccessException ex) {
-            throw new IllegalStateException("無法確認場次訂單狀態，請稍後再試。", ex);
-        }
-    }
-
-    private void lockScheduleAndMovie(String movieId, boolean requireEnabled) {
-        lockSchedule();
-        try {
-            List<Integer> movieStates = jdbcTemplate.query(
-                    "SELECT enabled FROM movie_catalog WHERE movie_id = ? FOR UPDATE",
-                    (rs, rowNum) -> rs.getInt("enabled"),
-                    movieId);
-            if (movieStates.isEmpty() || (requireEnabled && movieStates.get(0).intValue() == 0)) {
-                throw new IllegalArgumentException("找不到已上架電影：" + movieId);
-            }
-        } catch (DataAccessException ex) {
-            throw new ServiceUnavailableException("無法鎖定場次排程，請確認資料庫 migration 已完成。", ex);
-        }
-    }
-
-    private void lockSchedule() {
-        try {
-            List<Integer> scheduleLocks = jdbcTemplate.query(
-                    "SELECT lock_id FROM cinema_schedule_lock WHERE lock_id = 1 FOR UPDATE",
-                    (rs, rowNum) -> rs.getInt("lock_id"));
-            if (scheduleLocks.isEmpty()) {
-                throw new ServiceUnavailableException("場次排程鎖尚未初始化。");
-            }
-        } catch (DataAccessException ex) {
-            throw new ServiceUnavailableException("無法鎖定場次排程，請確認資料庫 migration 已完成。", ex);
-        }
-    }
-
-    private void assertNoShowtimeConflict(
-            String movieId,
-            String showtimeId,
-            String startTime,
-            int durationMinutes,
-            String auditorium) {
-        ScheduleEntry proposed = new ScheduleEntry(
-                movieId,
-                showtimeId,
-                startTime,
-                durationMinutes,
-                auditorium);
-        for (ScheduleEntry existing : activeScheduleEntries()) {
-            if (existing.sameIdentity(proposed)) {
-                continue;
-            }
-            if (existing.auditorium().equals(proposed.auditorium()) && overlaps(existing, proposed)) {
-                throw new IllegalArgumentException(
-                        "場次與 " + existing.movieId() + "/" + existing.showtimeId()
-                                + "（" + existing.startTime() + "，" + existing.auditorium() + "）時間重疊。");
-            }
-        }
-    }
-
-    private void assertActiveScheduleHasNoConflicts() {
-        List<ScheduleEntry> entries = activeScheduleEntries();
-        for (int i = 0; i < entries.size(); i++) {
-            for (int j = i + 1; j < entries.size(); j++) {
-                ScheduleEntry first = entries.get(i);
-                ScheduleEntry second = entries.get(j);
-                if (first.auditorium().equals(second.auditorium()) && overlaps(first, second)) {
-                    throw new IllegalArgumentException(
-                            "電影上架後會造成場次重疊：" + first.movieId() + "/" + first.showtimeId()
-                                    + " 與 " + second.movieId() + "/" + second.showtimeId() + "。");
-                }
-            }
-        }
-    }
-
-    private List<ScheduleEntry> activeScheduleEntries() {
-        List<ScheduleEntry> entries = new ArrayList<>();
-        for (Movie movie : getMovies()) {
-            for (Showtime showtime : movie.getShowtimes()) {
-                entries.add(new ScheduleEntry(
-                        movie.getId(),
-                        showtime.getId(),
-                        showtime.getStartTime(),
-                        showtime.getDurationMinutes(),
-                        showtime.getAuditorium()));
-            }
-        }
-        return entries;
-    }
-
-    private static boolean overlaps(ScheduleEntry first, ScheduleEntry second) {
-        int firstStart = operationalMinute(LocalTime.parse(first.startTime()));
-        int secondStart = operationalMinute(LocalTime.parse(second.startTime()));
-        int firstEnd = firstStart + first.durationMinutes();
-        int secondEnd = secondStart + second.durationMinutes();
-        return firstStart < secondEnd && secondStart < firstEnd;
-    }
-
-    private void assertMovieCanBeDisabled(String movieId) {
-        if (jdbcTemplate == null) {
-            return;
-        }
-
-        try {
-            // Order creation locks this same row before persisting an order.
-            jdbcTemplate.query(
-                    "SELECT enabled FROM movie_catalog WHERE movie_id = ? FOR UPDATE",
-                    (rs, rowNum) -> rs.getInt("enabled"),
-                    movieId);
-
-            java.sql.Timestamp now = java.sql.Timestamp.from(AppClock.nowInstant());
-            Integer activeOrders = jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM member_orders " +
-                            "WHERE movie_id = ? AND status IN ('PENDING', 'FAILED', 'PAID') " +
-                            "AND (show_start_at IS NULL OR show_start_at > ?)",
-                    Integer.class,
-                    movieId,
-                    now);
-            Integer futureSeatHolds = jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM member_tickets WHERE movie_id = ? AND show_start_at > ?",
-                    Integer.class,
-                    movieId,
-                    now);
-            if ((activeOrders != null && activeOrders.intValue() > 0)
-                    || (futureSeatHolds != null && futureSeatHolds.intValue() > 0)) {
-                throw new IllegalStateException("此電影仍有未來有效訂單或鎖位，無法停用。");
-            }
-        } catch (DataAccessException ex) {
-            if (fallbackEnabled) {
-                return;
-            }
-            throw new ServiceUnavailableException("無法確認電影訂單與鎖位狀態。", ex);
         }
     }
 
@@ -1098,68 +845,8 @@ public class MovieService {
         return new ShowtimeSeed(sequence, startTime, auditorium);
     }
 
-    private List<SeatStatus> generateSeats(String movieId, String showtimeId) {
-        Map<String, Boolean> reservedLookup = new HashMap<>();
-
-        // Overlay real booked seats (persisted purchases).
-        if (jdbcTemplate != null) {
-            try {
-                Instant showStartAt = resolveShowStartInstant(movieId, showtimeId);
-                Instant holdThreshold = AppClock.nowInstant().minus(Math.max(1, pendingTimeoutMinutes), ChronoUnit.MINUTES);
-                List<String> booked = jdbcTemplate.queryForList(
-                        "SELECT mt.seat_id " +
-                                "FROM member_tickets mt " +
-                                "LEFT JOIN member_orders mo ON mo.id = mt.order_id " +
-                                "WHERE mt.movie_id = ? AND mt.showtime_id = ? AND mt.show_start_at = ? " +
-                                "AND (mt.order_id IS NULL OR mo.status = 'PAID' " +
-                                "OR (mo.status IN ('PENDING', 'FAILED') AND mo.created_at >= ?))",
-                        String.class,
-                        movieId,
-                        showtimeId,
-                        java.sql.Timestamp.from(showStartAt),
-                        java.sql.Timestamp.from(holdThreshold));
-                for (String seatId : booked) {
-                    if (seatId != null && !seatId.isBlank()) {
-                        reservedLookup.put(seatId.trim(), Boolean.TRUE);
-                    }
-                }
-            } catch (DataAccessException ex) {
-                if (!fallbackEnabled) {
-                    throw new ServiceUnavailableException("座位狀態暫時無法讀取。", ex);
-                }
-            }
-        }
-
-        List<SeatStatus> seats = new ArrayList<>(ROW_COUNT * COLUMN_COUNT);
-        for (int row = 0; row < ROW_COUNT; row++) {
-            for (int col = 0; col < COLUMN_COUNT; col++) {
-                String seatId = buildSeatId(row, col);
-                boolean reserved = reservedLookup.containsKey(seatId);
-                seats.add(new SeatStatus(seatId, reserved));
-            }
-        }
-        return seats;
-    }
-
-    private String buildSeatId(int row, int column) {
-        char rowLetter = (char) ('A' + row);
-        return rowLetter + String.format("%02d", column + 1);
-    }
-
     static int operationalMinute(LocalTime start) {
-        int minute = start.getHour() * 60 + start.getMinute();
-        return start.isBefore(OPERATIONAL_DAY_START) ? minute + 24 * 60 : minute;
-    }
-
-    private static boolean databaseBoolean(Object value) {
-        if (value instanceof Boolean booleanValue) {
-            return booleanValue;
-        }
-        return value instanceof Number number && number.intValue() != 0;
-    }
-
-    private static int normalizeShowtimeTime(LocalTime start) {
-        return operationalMinute(start);
+        return BookingWindowService.operationalMinute(start);
     }
 
     private static String normalizeId(String value, String fieldName) {
@@ -1240,26 +927,7 @@ public class MovieService {
             int sortOrder) {
     }
 
-    private record ShowtimeOverrideRow(
-            String showtimeId,
-            String startTime,
-            int durationMinutes,
-            String auditorium,
-            boolean enabled) {
-    }
-
     private record ShowtimeSeed(int sequence, String startTime, String auditorium) {
     }
 
-    private record ScheduleEntry(
-            String movieId,
-            String showtimeId,
-            String startTime,
-            int durationMinutes,
-            String auditorium) {
-
-        private boolean sameIdentity(ScheduleEntry other) {
-            return movieId.equals(other.movieId) && showtimeId.equals(other.showtimeId);
-        }
-    }
 }

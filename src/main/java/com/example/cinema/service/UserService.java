@@ -28,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.example.cinema.config.AppClock;
 import com.example.cinema.dao.UserDao;
 import com.example.cinema.exception.UserRegistrationException;
+import com.example.cinema.exception.ServiceUnavailableException;
 import com.example.cinema.model.User;
 import com.example.cinema.model.User.UserType;
 
@@ -50,6 +51,8 @@ public class UserService {
     private final PasswordEncoder passwordEncoder;
     private final JdbcTemplate jdbcTemplate;
     private volatile Boolean resetTokenStoreEnabled;
+    @org.springframework.beans.factory.annotation.Value("${app.security.persistence-fail-closed:false}")
+    private boolean resetTokenPersistenceFailClosed;
     private final Map<String, PasswordResetToken> memberResetTokens = new ConcurrentHashMap<>();
 
     public UserService(UserDao userDao, PasswordEncoder passwordEncoder, JdbcTemplate jdbcTemplate) {
@@ -167,6 +170,9 @@ public class UserService {
                     java.sql.Timestamp.from(now), member.getId());
             token = insertResetTokenWithRetry(member.getId(), token, expiresAt);
         } else {
+            if (resetTokenPersistenceFailClosed) {
+                throw new ServiceUnavailableException("密碼重設服務暫時無法使用，請稍後再試。");
+            }
             memberResetTokens.entrySet()
                     .removeIf(entry -> safeUsername.equalsIgnoreCase(entry.getValue().username()));
             memberResetTokens.put(hashResetToken(token), new PasswordResetToken(safeUsername, expiresAt));
@@ -218,6 +224,9 @@ public class UserService {
                 throw invalidResetToken();
             }
         } else {
+            if (resetTokenPersistenceFailClosed) {
+                throw new ServiceUnavailableException("密碼重設服務暫時無法使用，請稍後再試。");
+            }
             String tokenHash = hashResetToken(safeToken);
             PasswordResetToken resetToken = memberResetTokens.get(tokenHash);
             Instant now = AppClock.nowInstant();
@@ -382,11 +391,17 @@ public class UserService {
                     "SELECT COUNT(*) FROM member_password_reset_tokens WHERE 1 = 0",
                     Integer.class);
             if (probe == null) {
+                if (resetTokenPersistenceFailClosed) {
+                    throw new ServiceUnavailableException("密碼重設服務暫時無法使用，請稍後再試。");
+                }
                 resetTokenStoreEnabled = Boolean.FALSE;
                 return false;
             }
             resetTokenStoreEnabled = Boolean.TRUE;
         } catch (DataAccessException ex) {
+            if (resetTokenPersistenceFailClosed) {
+                throw new ServiceUnavailableException("密碼重設服務暫時無法使用，請稍後再試。", ex);
+            }
             resetTokenStoreEnabled = Boolean.FALSE;
         }
         return resetTokenStoreEnabled.booleanValue();

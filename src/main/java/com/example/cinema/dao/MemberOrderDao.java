@@ -209,11 +209,32 @@ public class MemberOrderDao {
                 limit);
     }
 
+    public List<OrderSummaryRow> findPaidSummariesByMemberAndWindow(
+            long memberId,
+            Instant now,
+            boolean active,
+            int limit) {
+        int safeLimit = Math.max(1, Math.min(100, limit));
+        String screeningStart = "COALESCE(mo.show_start_at, MIN(mt.show_start_at))";
+        String screeningEnd = "TIMESTAMPADD(MINUTE, mo.duration_minutes, " + screeningStart + ")";
+        String comparison = active ? " > ?" : " <= ?";
+        String sql = "SELECT mo.id, mo.movie_id, mo.showtime_id, mo.auditorium, mo.total_qty, mo.total_price, mo.status, " +
+                "mo.created_at, mo.paid_at, mo.duration_minutes, " + screeningStart + " AS show_start_at, " +
+                "COALESCE(mo.show_date, MIN(mt.show_date)) AS show_date " +
+                "FROM member_orders mo LEFT JOIN member_tickets mt ON mt.order_id = mo.id " +
+                "WHERE mo.member_id = ? AND mo.status = 'PAID' " +
+                "GROUP BY mo.id, mo.movie_id, mo.showtime_id, mo.show_date, mo.show_start_at, mo.auditorium, " +
+                "mo.duration_minutes, mo.total_qty, mo.total_price, mo.status, mo.created_at, mo.paid_at " +
+                "HAVING " + screeningStart + " IS NOT NULL AND " + screeningEnd + comparison +
+                " ORDER BY " + screeningStart + (active ? " ASC" : " DESC") + " LIMIT ?";
+        return jdbcTemplate.query(sql, this::mapSummary, memberId, Timestamp.from(now), safeLimit);
+    }
+
     public List<MemberOrderRecord> findTimedOutOrders(Instant threshold, int limit) {
         int safeLimit = Math.max(1, Math.min(100, limit));
         return jdbcTemplate.query(
                 "SELECT " + ORDER_COLUMNS + " FROM member_orders " +
-                        "WHERE status IN ('PENDING', 'FAILED') AND created_at < ? " +
+                "WHERE status IN ('PENDING', 'FAILED') AND created_at <= ? " +
                         "AND NOT EXISTS (SELECT 1 FROM payment_transactions pt " +
                         "WHERE pt.order_id = member_orders.id " +
                         "AND pt.status IN ('PROCESSING', 'UNKNOWN', 'REQUIRES_REFUND')) " +

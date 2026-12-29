@@ -47,9 +47,7 @@ public class MemberLoyaltyService {
 
     public int currentPoints(String memberUsername) {
         User member = loadMember(memberUsername);
-        if (!isPointLedgerEnabled()) {
-            return legacyCurrentPoints(member.getId());
-        }
+        requirePointLedger();
         Integer balance;
         try {
             balance = jdbcTemplate.queryForObject(
@@ -67,20 +65,15 @@ public class MemberLoyaltyService {
         User member = loadMember(memberUsername);
         int safeLimit = Math.max(1, Math.min(50, limit));
         Timestamp cutoff = Timestamp.from(pointLogCutoff());
-        List<Map<String, Object>> rows = List.of();
-        if (isPointLedgerEnabled()) {
-            rows = jdbcTemplate.queryForList(
-                    "SELECT COALESCE(ref_order_id, ref_redemption_id, 0) AS ref_id, amount, points_delta AS points, happened_at, description " +
-                            "FROM member_point_ledger " +
-                            "WHERE member_id = ? AND happened_at >= ? " +
-                            "ORDER BY happened_at DESC, id DESC LIMIT ?",
-                    member.getId(),
-                    cutoff,
-                    safeLimit);
-        }
-        if (rows.isEmpty()) {
-            rows = legacyPointLogs(member.getId(), cutoff, safeLimit);
-        }
+        requirePointLedger();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT COALESCE(ref_order_id, ref_redemption_id, 0) AS ref_id, amount, points_delta AS points, happened_at, description " +
+                        "FROM member_point_ledger " +
+                        "WHERE member_id = ? AND happened_at >= ? " +
+                        "ORDER BY happened_at DESC, id DESC LIMIT ?",
+                member.getId(),
+                cutoff,
+                safeLimit);
         return rows.stream().map(this::mapPointLog).toList();
     }
 
@@ -108,8 +101,10 @@ public class MemberLoyaltyService {
             Timestamp updatedAt = Timestamp.from(AppClock.nowInstant());
             jdbcTemplate.update(
                     "INSERT INTO member_point_balance (member_id, points_balance, updated_at) VALUES (?, ?, ?) " +
-                            "ON DUPLICATE KEY UPDATE points_balance = VALUES(points_balance), updated_at = VALUES(updated_at)",
+                            "ON DUPLICATE KEY UPDATE points_balance = ?, updated_at = ?",
                     memberId,
+                    recalculated,
+                    updatedAt,
                     recalculated,
                     updatedAt);
             updatedMembers++;
@@ -124,9 +119,10 @@ public class MemberLoyaltyService {
                 .filter(item -> item.code().equalsIgnoreCase(rewardCode == null ? "" : rewardCode.trim()))
                 .findFirst()
                 .orElseThrow(() -> new TicketPurchaseRuleViolationException("找不到該兌換項目。"));
+        requirePointLedger();
 
         KeyHolder keyHolder = new GeneratedKeyHolder();
-        if (isPointLedgerEnabled()) {
+        {
             // Atomic deduction: avoid race conditions where concurrent requests over-spend points.
             Timestamp changedAt = Timestamp.from(AppClock.nowInstant());
             int deducted = jdbcTemplate.update(
@@ -175,22 +171,6 @@ public class MemberLoyaltyService {
             return updated == null ? 0 : updated.intValue();
         }
 
-        int available = currentPoints(memberUsername);
-        if (available < reward.pointsCost()) {
-            throw new TicketPurchaseRuleViolationException("點數不足，無法兌換「" + reward.name() + "」。");
-        }
-        jdbcTemplate.update(con -> {
-            var ps = con.prepareStatement(
-                    "INSERT INTO member_point_redemptions (member_id, reward_code, reward_name, points_spent, note) VALUES (?, ?, ?, ?, ?)",
-                    new String[] { "id" });
-            ps.setLong(1, member.getId());
-            ps.setString(2, reward.code());
-            ps.setString(3, reward.name());
-            ps.setInt(4, reward.pointsCost());
-            ps.setString(5, "會員手動兌換");
-            return ps;
-        }, keyHolder);
-        return available - reward.pointsCost();
     }
 
     @Transactional
@@ -300,44 +280,6 @@ public class MemberLoyaltyService {
         return null;
     }
 
-    private int legacyCurrentPoints(long memberId) {
-        Integer totalAmount = jdbcTemplate.queryForObject(
-                "SELECT COALESCE(SUM(total_price), 0) FROM member_orders WHERE member_id = ? AND status = 'PAID'",
-                Integer.class,
-                memberId);
-        Integer spent;
-        try {
-            spent = jdbcTemplate.queryForObject(
-                    "SELECT COALESCE(SUM(points_spent), 0) FROM member_point_redemptions WHERE member_id = ?",
-                    Integer.class,
-                    memberId);
-        } catch (DataAccessException ex) {
-            spent = 0;
-        }
-        int earnedPoints = (totalAmount == null ? 0 : totalAmount.intValue()) / POINTS_PER_NTD;
-        int spentPoints = spent == null ? 0 : spent.intValue();
-        return earnedPoints - spentPoints;
-    }
-
-    private List<Map<String, Object>> legacyPointLogs(long memberId, Timestamp cutoff, int safeLimit) {
-        return jdbcTemplate.queryForList(
-                "SELECT ref_id, amount, points, happened_at, description FROM (" +
-                        " SELECT mo.id AS ref_id, mo.total_price AS amount, FLOOR(mo.total_price / 10) AS points, " +
-                        "        mo.paid_at AS happened_at, CONCAT('訂單 #', mo.id, ' 付款回饋') AS description " +
-                        " FROM member_orders mo " +
-                        " WHERE mo.member_id = ? AND mo.status = 'PAID' AND mo.paid_at IS NOT NULL AND mo.paid_at >= ? " +
-                        " UNION ALL " +
-                        " SELECT pr.id AS ref_id, 0 AS amount, (0 - pr.points_spent) AS points, " +
-                        "        pr.created_at AS happened_at, CONCAT('點數兌換：', pr.reward_name) AS description " +
-                        " FROM member_point_redemptions pr WHERE pr.member_id = ? AND pr.created_at >= ? " +
-                        ") logs ORDER BY happened_at DESC LIMIT ?",
-                memberId,
-                cutoff,
-                memberId,
-                cutoff,
-                safeLimit);
-    }
-
     private Instant pointLogCutoff() {
         return AppClock.nowInstant().minus(pointLogRetentionDays, ChronoUnit.DAYS);
     }
@@ -345,8 +287,9 @@ public class MemberLoyaltyService {
     private void incrementPointBalance(long memberId, int delta) {
         jdbcTemplate.update(
                 "INSERT INTO member_point_balance (member_id, points_balance) VALUES (?, ?) " +
-                        "ON DUPLICATE KEY UPDATE points_balance = points_balance + VALUES(points_balance)",
+                        "ON DUPLICATE KEY UPDATE points_balance = points_balance + ?",
                 memberId,
+                delta,
                 delta);
     }
 

@@ -107,7 +107,8 @@ class MemberOrderQueryServiceTest {
                 LocalDate.now(),
                 future,
                 120);
-        when(orderDao.findPaidSummariesByMember(7L, 200)).thenReturn(List.of(row));
+        when(orderDao.findPaidSummariesByMemberAndWindow(
+                eq(7L), any(Instant.class), eq(true), eq(5))).thenReturn(List.of(row));
         when(screeningResolver.resolveWithCurrentFallback(
                 eq("mv-01"), eq("mv-01-st1"), any(LocalDate.class), eq(future)))
                 .thenReturn(future);

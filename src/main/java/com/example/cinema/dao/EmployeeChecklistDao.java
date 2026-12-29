@@ -56,11 +56,15 @@ public class EmployeeChecklistDao {
                         "(check_date, auditorium, item_code, item_label, checked, note, updated_by, updated_at) " +
                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
                         "ON DUPLICATE KEY UPDATE " +
-                        "item_label = VALUES(item_label), checked = VALUES(checked), note = VALUES(note), " +
-                        "updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)",
+                        "item_label = ?, checked = ?, note = ?, updated_by = ?, updated_at = ?",
                 Date.valueOf(checkDate),
                 auditorium,
                 itemCode,
+                itemLabel,
+                checked ? 1 : 0,
+                note,
+                operator,
+                Timestamp.from(updatedAt),
                 itemLabel,
                 checked ? 1 : 0,
                 note,

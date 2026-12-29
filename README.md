@@ -49,7 +49,7 @@ README 內的圖片直接引用目前專案內的本機靜態素材，不再依�
 | `mv-10` | 黑貓-烏干達萬歲 | <img src="src/main/resources/static/images/黑貓-烏干達萬歲-poster.webp" width="80" alt="黑貓-烏干達萬歲直式海報"> | <img src="src/main/resources/static/images/黑貓-烏干達萬歲-carousel.webp" width="160" alt="黑貓-烏干達萬歲首頁輪播圖"> | 烏干達王國的領袖們為了保護國家,與強大的海底王國對抗。 |
 
 素材維護位置：
-- dev/test fallback catalog：`src/main/java/com/example/cinema/service/MovieService.java`（正式環境 DB 不可用時回傳 `503`，不使用內建資料）
+- demo/test fallback catalog：`src/main/java/com/example/cinema/service/MovieService.java`（dev/prod 的 DB 不可用時回傳 `503`，不使用內建資料）
 - DB 圖片對照：`src/main/resources/db/migration/R__movie_catalog_assets.sql`
 - 已套用資料庫的名稱/描述修正：`src/main/resources/db/migration/V29__...sql` 到 `V39__...sql`
 - 圖片檔：`src/main/resources/static/images`
@@ -96,7 +96,8 @@ Flyway Migration
 
 重要：
 - 預設 profile 是 `prod`（`src/main/resources/application.properties`）。
-- 本機開發請明確設定 `SPRING_PROFILES_ACTIVE=dev`（建議使用 `.env`）。
+- 本機開發請明確設定 `SPRING_PROFILES_ACTIVE=dev`（建議使用 `.env`）；`dev` 會要求 MySQL 正常連線。
+- 只有展示內建電影目錄或等待 MySQL 初始化時才使用 `SPRING_PROFILES_ACTIVE=demo`；`demo` 會啟用電影／座位的記憶體 fallback，但登入、訂單、付款與員工功能仍需要 MySQL。
 
 啟動前必檢查（避免 `Communications link failure`）：
 
@@ -157,6 +158,7 @@ API 路徑：
 主要設定檔：
 - `src/main/resources/application.properties`
 - `src/main/resources/application-dev.properties`
+- `src/main/resources/application-demo.properties`
 - `src/main/resources/application-prod.properties`
 
 常用環境變數（範例：`.env.example`）：

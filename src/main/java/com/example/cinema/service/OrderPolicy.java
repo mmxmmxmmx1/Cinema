@@ -48,7 +48,7 @@ public class OrderPolicy {
 
     public boolean isPastPendingTimeout(Instant createdAt) {
         return createdAt != null
-                && createdAt.plus(pendingTimeoutMinutes, ChronoUnit.MINUTES).isBefore(AppClock.nowInstant());
+                && !createdAt.plus(pendingTimeoutMinutes, ChronoUnit.MINUTES).isAfter(AppClock.nowInstant());
     }
 
     public Instant pendingThreshold() {
