@@ -150,18 +150,20 @@ public class MemberNotificationService {
     public int markRead(String memberUsername, long notificationId) {
         User member = userDao.findMemberByUsername(memberUsername)
                 .orElseThrow(() -> new TicketPurchaseRuleViolationException("找不到會員帳號。"));
+        Instant readAt = AppClock.nowInstant();
 
         return jdbcTemplate.update(
-                "UPDATE notifications SET read_at = NOW() WHERE id = ? AND member_id = ? AND read_at IS NULL",
-                notificationId, member.getId());
+                "UPDATE notifications SET read_at = ? WHERE id = ? AND member_id = ? AND read_at IS NULL",
+                Timestamp.from(readAt), notificationId, member.getId());
     }
 
     public int markAllRead(String memberUsername) {
         User member = userDao.findMemberByUsername(memberUsername)
                 .orElseThrow(() -> new TicketPurchaseRuleViolationException("找不到會員帳號。"));
+        Instant readAt = AppClock.nowInstant();
         return jdbcTemplate.update(
-                "UPDATE notifications SET read_at = NOW() WHERE member_id = ? AND read_at IS NULL",
-                member.getId());
+                "UPDATE notifications SET read_at = ? WHERE member_id = ? AND read_at IS NULL",
+                Timestamp.from(readAt), member.getId());
     }
 
     public int unreadCount(String memberUsername) {

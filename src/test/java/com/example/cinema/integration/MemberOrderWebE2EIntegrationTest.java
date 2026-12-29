@@ -90,6 +90,7 @@ class MemberOrderWebE2EIntegrationTest {
                         "showtime_id VARCHAR(50) NOT NULL, " +
                         "show_date DATE NULL, " +
                         "show_start_at TIMESTAMP NULL, " +
+                        "duration_minutes INT NOT NULL DEFAULT 0, " +
                         "auditorium VARCHAR(100) NOT NULL, " +
                         "total_qty INT NOT NULL, " +
                         "unit_price INT NOT NULL DEFAULT 300, " +

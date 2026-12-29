@@ -683,7 +683,7 @@ class BrowserAuthE2EPlaywrightTest {
                 "CREATE TABLE member_orders (" +
                         "id BIGINT AUTO_INCREMENT PRIMARY KEY, member_id BIGINT NOT NULL, " +
                         "movie_id VARCHAR(50) NOT NULL, showtime_id VARCHAR(50) NOT NULL, " +
-                        "show_date DATE NULL, show_start_at TIMESTAMP NULL, auditorium VARCHAR(100) NOT NULL, " +
+                        "show_date DATE NULL, show_start_at TIMESTAMP NULL, duration_minutes INT NOT NULL DEFAULT 0, auditorium VARCHAR(100) NOT NULL, " +
                         "total_qty INT NOT NULL, unit_price INT NOT NULL DEFAULT 300, total_price INT NOT NULL, " +
                         "status VARCHAR(20) NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
                         "paid_at TIMESTAMP NULL, cancelled_at TIMESTAMP NULL, failed_at TIMESTAMP NULL, " +

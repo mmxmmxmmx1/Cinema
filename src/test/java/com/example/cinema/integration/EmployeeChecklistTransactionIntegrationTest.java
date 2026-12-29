@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 
 import java.time.LocalDate;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -73,7 +74,8 @@ class EmployeeChecklistTransactionIntegrationTest {
                 anyString(),
                 anyBoolean(),
                 anyString(),
-                anyString());
+                anyString(),
+                any(Instant.class));
 
         List<ChecklistEntryCommand> commands = List.of(
                 new ChecklistEntryCommand("1號廳", "SCREEN", "螢幕與投影", true, "正常"),

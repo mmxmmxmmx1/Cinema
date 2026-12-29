@@ -4,7 +4,6 @@ import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -20,7 +19,6 @@ import com.example.cinema.dto.UpcomingBookingResponse;
 import com.example.cinema.exception.TicketPurchaseRuleViolationException;
 import com.example.cinema.model.MemberOrderRecord;
 import com.example.cinema.model.Movie;
-import com.example.cinema.model.Showtime;
 import com.example.cinema.model.User;
 import com.example.cinema.dao.UserDao;
 
@@ -66,10 +64,9 @@ public class MemberOrderQueryService {
         int safeLimit = Math.max(1, Math.min(20, limit));
         Instant now = AppClock.nowInstant();
         List<PaidOrderRow> rows = paidRows(member.getId());
-        Map<String, Integer> durations = resolveDurations(rows);
         return rows.stream()
                 .filter(row -> row.showStartAt() != null)
-                .filter(row -> isUpcomingOrInProgress(row, now, durations))
+                .filter(row -> isUpcomingOrInProgress(row, now))
                 .sorted(Comparator.comparing(PaidOrderRow::showStartAt))
                 .limit(safeLimit)
                 .map(PaidOrderRow::summary)
@@ -81,10 +78,9 @@ public class MemberOrderQueryService {
         int safeLimit = Math.max(1, Math.min(20, limit));
         Instant now = AppClock.nowInstant();
         List<PaidOrderRow> rows = paidRows(member.getId());
-        Map<String, Integer> durations = resolveDurations(rows);
         return rows.stream()
                 .filter(row -> row.showStartAt() != null)
-                .filter(row -> !isUpcomingOrInProgress(row, now, durations))
+                .filter(row -> !isUpcomingOrInProgress(row, now))
                 .sorted(Comparator.comparing(PaidOrderRow::showStartAt).reversed())
                 .limit(safeLimit)
                 .map(PaidOrderRow::summary)
@@ -154,14 +150,15 @@ public class MemberOrderQueryService {
                 order.expiredAt(),
                 order.failureReason(),
                 order.paymentAttempts(),
-                orderDao.findSeatIds(orderId));
+                orderDao.findSeatIds(orderId),
+                order.durationMinutes());
     }
 
     private List<PaidOrderRow> paidRows(long memberId) {
         return orderDao.findPaidSummariesByMember(memberId, 200).stream()
                 .map(row -> {
                     OrderSummaryResponse summary = toSummary(row);
-                    return new PaidOrderRow(summary, summary.showStartAt());
+                    return new PaidOrderRow(summary, summary.showStartAt(), row.durationMinutes());
                 })
                 .toList();
     }
@@ -182,50 +179,13 @@ public class MemberOrderQueryService {
                 row.status().name(),
                 row.createdAt(),
                 row.paidAt(),
-                showStartAt);
+                showStartAt,
+                row.durationMinutes());
     }
 
-    private boolean isUpcomingOrInProgress(
-            PaidOrderRow row,
-            Instant now,
-            Map<String, Integer> durationByShowtime) {
-        int durationMinutes = durationByShowtime.getOrDefault(
-                showtimeKey(row.summary().movieId(), row.summary().showtimeId()),
-                0);
-        Instant showEnd = row.showStartAt().plus(Math.max(0, durationMinutes), ChronoUnit.MINUTES);
+    private boolean isUpcomingOrInProgress(PaidOrderRow row, Instant now) {
+        Instant showEnd = row.showStartAt().plus(Math.max(0, row.durationMinutes()), ChronoUnit.MINUTES);
         return showEnd.isAfter(now);
-    }
-
-    private Map<String, Integer> resolveDurations(List<PaidOrderRow> rows) {
-        Map<String, Integer> result = new HashMap<>();
-        Map<String, Movie> movieSnapshot = movieService.getMovieCatalogSnapshot(rows.stream()
-                .map(row -> row.summary().movieId())
-                .toList());
-        for (PaidOrderRow row : rows) {
-            String movieId = row.summary().movieId();
-            String showtimeId = row.summary().showtimeId();
-            String key = showtimeKey(movieId, showtimeId);
-            result.computeIfAbsent(key, ignored -> findShowtime(movieSnapshot, movieId, showtimeId)
-                    .map(Showtime::getDurationMinutes)
-                    .orElse(0));
-        }
-        return result;
-    }
-
-    private static java.util.Optional<Showtime> findShowtime(
-            Map<String, Movie> movieSnapshot,
-            String movieId,
-            String showtimeId) {
-        if (movieId == null || showtimeId == null) {
-            return java.util.Optional.empty();
-        }
-        Movie movie = movieSnapshot.get(movieId);
-        if (movie == null) {
-            return java.util.Optional.empty();
-        }
-        return movie.getShowtimes().stream()
-                .filter(showtime -> showtimeId.equals(showtime.getId()))
-                .findFirst();
     }
 
     private MemberOrderRecord requireOrder(long orderId) {
@@ -238,14 +198,10 @@ public class MemberOrderQueryService {
                 .orElseThrow(() -> new TicketPurchaseRuleViolationException("找不到會員帳號。"));
     }
 
-    private static String showtimeKey(String movieId, String showtimeId) {
-        return movieId + "|" + showtimeId;
-    }
-
     private static String formatShowStart(Instant showStartAt) {
         return showStartAt == null ? "" : AppClock.format(showStartAt, SHOW_START_FORMATTER);
     }
 
-    private record PaidOrderRow(OrderSummaryResponse summary, Instant showStartAt) {
+    private record PaidOrderRow(OrderSummaryResponse summary, Instant showStartAt, int durationMinutes) {
     }
 }

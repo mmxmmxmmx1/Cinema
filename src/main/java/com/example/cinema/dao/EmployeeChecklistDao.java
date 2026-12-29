@@ -5,10 +5,13 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.Instant;
 import java.util.List;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+
+import com.example.cinema.config.AppClock;
 
 @Repository
 public class EmployeeChecklistDao {
@@ -35,20 +38,34 @@ public class EmployeeChecklistDao {
             boolean checked,
             String note,
             String operator) {
+        return upsertChecklistEntry(
+                checkDate, auditorium, itemCode, itemLabel, checked, note, operator, AppClock.nowInstant());
+    }
+
+    public int upsertChecklistEntry(
+            LocalDate checkDate,
+            String auditorium,
+            String itemCode,
+            String itemLabel,
+            boolean checked,
+            String note,
+            String operator,
+            Instant updatedAt) {
         return jdbcTemplate.update(
                 "INSERT INTO auditorium_checklist " +
                         "(check_date, auditorium, item_code, item_label, checked, note, updated_by, updated_at) " +
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, NOW()) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
                         "ON DUPLICATE KEY UPDATE " +
                         "item_label = VALUES(item_label), checked = VALUES(checked), note = VALUES(note), " +
-                        "updated_by = VALUES(updated_by), updated_at = NOW()",
+                        "updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)",
                 Date.valueOf(checkDate),
                 auditorium,
                 itemCode,
                 itemLabel,
                 checked ? 1 : 0,
                 note,
-                operator);
+                operator,
+                Timestamp.from(updatedAt));
     }
 
     public List<ChecklistHistoryRow> findHistorySince(LocalDate startDate) {

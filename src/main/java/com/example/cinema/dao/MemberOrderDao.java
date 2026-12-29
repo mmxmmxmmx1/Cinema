@@ -18,6 +18,7 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
+import com.example.cinema.config.AppClock;
 import com.example.cinema.model.MemberOrderRecord;
 import com.example.cinema.model.OrderStatus;
 
@@ -25,7 +26,7 @@ import com.example.cinema.model.OrderStatus;
 public class MemberOrderDao {
 
     private static final String ORDER_COLUMNS =
-            "id, member_id, movie_id, showtime_id, show_date, show_start_at, auditorium, " +
+            "id, member_id, movie_id, showtime_id, show_date, show_start_at, duration_minutes, auditorium, " +
                     "total_qty, unit_price, total_price, status, created_at, paid_at, cancelled_at, " +
                     "failed_at, expired_at, failure_reason, payment_attempts";
 
@@ -41,6 +42,7 @@ public class MemberOrderDao {
             String showtimeId,
             LocalDate showDate,
             Instant showStartAt,
+            int durationMinutes,
             String auditorium,
             int totalQty,
             int unitPrice,
@@ -49,18 +51,19 @@ public class MemberOrderDao {
         jdbcTemplate.update(connection -> {
             PreparedStatement statement = connection.prepareStatement(
                     "INSERT INTO member_orders " +
-                            "(member_id, movie_id, showtime_id, show_date, show_start_at, auditorium, total_qty, unit_price, total_price, status) " +
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')",
+                            "(member_id, movie_id, showtime_id, show_date, show_start_at, duration_minutes, auditorium, total_qty, unit_price, total_price, status) " +
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')",
                     Statement.RETURN_GENERATED_KEYS);
             statement.setLong(1, memberId);
             statement.setString(2, movieId);
             statement.setString(3, showtimeId);
             statement.setDate(4, Date.valueOf(showDate));
             statement.setTimestamp(5, Timestamp.from(showStartAt));
-            statement.setString(6, auditorium);
-            statement.setInt(7, totalQty);
-            statement.setInt(8, unitPrice);
-            statement.setInt(9, totalPrice);
+            statement.setInt(6, durationMinutes);
+            statement.setString(7, auditorium);
+            statement.setInt(8, totalQty);
+            statement.setInt(9, unitPrice);
+            statement.setInt(10, totalPrice);
             return statement;
         }, keyHolder);
         return generatedId(keyHolder);
@@ -97,20 +100,35 @@ public class MemberOrderDao {
     }
 
     public int markPaid(long orderId, String reference, String paymentMode) {
+        return markPaid(orderId, reference, paymentMode, AppClock.nowInstant());
+    }
+
+    public int markPaid(long orderId, String reference, String paymentMode, Instant paidAt) {
         return jdbcTemplate.update(
-                "UPDATE member_orders SET status = 'PAID', paid_at = NOW(), failed_at = NULL, expired_at = NULL, " +
+                "UPDATE member_orders SET status = 'PAID', paid_at = ?, failed_at = NULL, expired_at = NULL, " +
                         "failure_reason = NULL, payment_reference = ?, payment_mode = ?, payment_attempts = payment_attempts + 1 " +
                         "WHERE id = ? AND status IN ('PENDING', 'FAILED')",
+                Timestamp.from(paidAt),
                 reference,
                 paymentMode,
                 orderId);
     }
 
     public int markFailed(long orderId, String paymentMode, String reference, String reason) {
+        return markFailed(orderId, paymentMode, reference, reason, AppClock.nowInstant());
+    }
+
+    public int markFailed(
+            long orderId,
+            String paymentMode,
+            String reference,
+            String reason,
+            Instant failedAt) {
         return jdbcTemplate.update(
-                "UPDATE member_orders SET status = 'FAILED', failed_at = NOW(), failure_reason = ?, " +
+                "UPDATE member_orders SET status = 'FAILED', failed_at = ?, failure_reason = ?, " +
                         "payment_reference = ?, payment_mode = ?, payment_attempts = payment_attempts + 1 " +
                         "WHERE id = ? AND status IN ('PENDING', 'FAILED')",
+                Timestamp.from(failedAt),
                 reason,
                 reference,
                 paymentMode,
@@ -118,32 +136,47 @@ public class MemberOrderDao {
     }
 
     public int markExpired(long orderId, String reason) {
+        return markExpired(orderId, reason, AppClock.nowInstant());
+    }
+
+    public int markExpired(long orderId, String reason, Instant expiredAt) {
         return jdbcTemplate.update(
-                "UPDATE member_orders SET status = 'EXPIRED', expired_at = NOW(), failure_reason = ? " +
+                "UPDATE member_orders SET status = 'EXPIRED', expired_at = ?, failure_reason = ? " +
                         "WHERE id = ? AND status IN ('PENDING', 'FAILED') " +
                         "AND NOT EXISTS (SELECT 1 FROM payment_transactions pt " +
                         "WHERE pt.order_id = member_orders.id " +
                         "AND pt.status IN ('PROCESSING', 'UNKNOWN', 'REQUIRES_REFUND'))",
+                Timestamp.from(expiredAt),
                 reason,
                 orderId);
     }
 
     public int markExpiredBefore(long orderId, Instant threshold) {
+        return markExpiredBefore(orderId, threshold, AppClock.nowInstant());
+    }
+
+    public int markExpiredBefore(long orderId, Instant threshold, Instant expiredAt) {
         return jdbcTemplate.update(
-                "UPDATE member_orders SET status = 'EXPIRED', expired_at = COALESCE(expired_at, NOW()), " +
+                "UPDATE member_orders SET status = 'EXPIRED', expired_at = COALESCE(expired_at, ?), " +
                         "failure_reason = COALESCE(failure_reason, 'PAYMENT_TIMEOUT') " +
                         "WHERE id = ? AND status IN ('PENDING', 'FAILED') AND created_at < ? " +
                         "AND NOT EXISTS (SELECT 1 FROM payment_transactions pt " +
                         "WHERE pt.order_id = member_orders.id " +
                         "AND pt.status IN ('PROCESSING', 'UNKNOWN', 'REQUIRES_REFUND'))",
+                Timestamp.from(expiredAt),
                 orderId,
                 Timestamp.from(threshold));
     }
 
     public int markCancelled(long orderId, OrderStatus expectedStatus) {
+        return markCancelled(orderId, expectedStatus, AppClock.nowInstant());
+    }
+
+    public int markCancelled(long orderId, OrderStatus expectedStatus, Instant cancelledAt) {
         return jdbcTemplate.update(
-                "UPDATE member_orders SET status = 'CANCELLED', cancelled_at = NOW(), failure_reason = NULL " +
+                "UPDATE member_orders SET status = 'CANCELLED', cancelled_at = ?, failure_reason = NULL " +
                         "WHERE id = ? AND status = ?",
+                Timestamp.from(cancelledAt),
                 orderId,
                 expectedStatus.name());
     }
@@ -206,14 +239,14 @@ public class MemberOrderDao {
 
     private List<OrderSummaryRow> findSummaryRows(String whereClause, long memberId, int limit) {
         String sql = "SELECT mo.id, mo.movie_id, mo.showtime_id, mo.auditorium, mo.total_qty, mo.total_price, mo.status, " +
-                "mo.created_at, mo.paid_at, " +
+                "mo.created_at, mo.paid_at, mo.duration_minutes, " +
                 "COALESCE(mo.show_start_at, MIN(mt.show_start_at)) AS show_start_at, " +
                 "COALESCE(mo.show_date, MIN(mt.show_date)) AS show_date " +
                 "FROM member_orders mo " +
                 "LEFT JOIN member_tickets mt ON mt.order_id = mo.id " +
                 whereClause +
                 "GROUP BY mo.id, mo.movie_id, mo.showtime_id, mo.show_date, mo.show_start_at, mo.auditorium, " +
-                "mo.total_qty, mo.total_price, mo.status, mo.created_at, mo.paid_at " +
+                "mo.duration_minutes, mo.total_qty, mo.total_price, mo.status, mo.created_at, mo.paid_at " +
                 "ORDER BY mo.created_at DESC LIMIT " + limit;
         return jdbcTemplate.query(sql, this::mapSummary, memberId);
     }
@@ -226,6 +259,7 @@ public class MemberOrderDao {
                 resultSet.getString("showtime_id"),
                 toLocalDate(resultSet.getDate("show_date")),
                 toInstant(resultSet.getTimestamp("show_start_at")),
+                resultSet.getInt("duration_minutes"),
                 resultSet.getString("auditorium"),
                 resultSet.getInt("total_qty"),
                 resultSet.getInt("unit_price"),
@@ -252,7 +286,8 @@ public class MemberOrderDao {
                 toInstant(resultSet.getTimestamp("created_at")),
                 toInstant(resultSet.getTimestamp("paid_at")),
                 toLocalDate(resultSet.getDate("show_date")),
-                toInstant(resultSet.getTimestamp("show_start_at")));
+                toInstant(resultSet.getTimestamp("show_start_at")),
+                resultSet.getInt("duration_minutes"));
     }
 
     private static Instant toInstant(Timestamp value) {
@@ -293,6 +328,23 @@ public class MemberOrderDao {
             Instant createdAt,
             Instant paidAt,
             LocalDate showDate,
-            Instant showStartAt) {
+            Instant showStartAt,
+            int durationMinutes) {
+
+        public OrderSummaryRow(
+                long orderId,
+                String movieId,
+                String showtimeId,
+                String auditorium,
+                int totalQty,
+                int totalPrice,
+                OrderStatus status,
+                Instant createdAt,
+                Instant paidAt,
+                LocalDate showDate,
+                Instant showStartAt) {
+            this(orderId, movieId, showtimeId, auditorium, totalQty, totalPrice, status,
+                    createdAt, paidAt, showDate, showStartAt, 0);
+        }
     }
 }

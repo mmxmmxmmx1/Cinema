@@ -1,11 +1,16 @@
 package com.example.cinema.dao;
 
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+
+import com.example.cinema.config.AppClock;
 
 @Repository
 public class EmployeeAdminDao {
@@ -17,55 +22,79 @@ public class EmployeeAdminDao {
     }
 
     public List<Map<String, Object>> findRecentFailures(int hours) {
+        return findRecentFailures(AppClock.nowInstant().minus(hours, ChronoUnit.HOURS));
+    }
+
+    public List<Map<String, Object>> findRecentFailures(Instant since) {
         return jdbcTemplate.queryForList(
                 "SELECT created_at, actor_type, actor_id, action, target_type, target_id, result, detail " +
                         "FROM audit_logs " +
-                        "WHERE created_at >= DATE_SUB(NOW(), INTERVAL ? HOUR) AND result <> 'SUCCESS' " +
+                        "WHERE created_at >= ? AND result <> 'SUCCESS' " +
                         "ORDER BY created_at DESC LIMIT 100",
-                hours);
+                Timestamp.from(since));
     }
 
     public List<Map<String, Object>> findActionStats(int hours) {
+        return findActionStats(AppClock.nowInstant().minus(hours, ChronoUnit.HOURS));
+    }
+
+    public List<Map<String, Object>> findActionStats(Instant since) {
         return jdbcTemplate.queryForList(
                 "SELECT action, result, COUNT(*) AS cnt " +
                         "FROM audit_logs " +
-                        "WHERE created_at >= DATE_SUB(NOW(), INTERVAL ? HOUR) " +
+                        "WHERE created_at >= ? " +
                         "GROUP BY action, result " +
                         "ORDER BY cnt DESC, action ASC",
-                hours);
+                Timestamp.from(since));
     }
 
     public int countTotalEvents(int hours) {
+        return countTotalEvents(AppClock.nowInstant().minus(hours, ChronoUnit.HOURS));
+    }
+
+    public int countTotalEvents(Instant since) {
         Integer value = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM audit_logs WHERE created_at >= DATE_SUB(NOW(), INTERVAL ? HOUR)",
+                "SELECT COUNT(*) FROM audit_logs WHERE created_at >= ?",
                 Integer.class,
-                hours);
+                Timestamp.from(since));
         return value == null ? 0 : value.intValue();
     }
 
     public int countFailedEvents(int hours) {
+        return countFailedEvents(AppClock.nowInstant().minus(hours, ChronoUnit.HOURS));
+    }
+
+    public int countFailedEvents(Instant since) {
         Integer value = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM audit_logs WHERE created_at >= DATE_SUB(NOW(), INTERVAL ? HOUR) AND result <> 'SUCCESS'",
+                "SELECT COUNT(*) FROM audit_logs WHERE created_at >= ? AND result <> 'SUCCESS'",
                 Integer.class,
-                hours);
+                Timestamp.from(since));
         return value == null ? 0 : value.intValue();
     }
 
     public int countPaymentFailures(int hours) {
+        return countPaymentFailures(AppClock.nowInstant().minus(hours, ChronoUnit.HOURS));
+    }
+
+    public int countPaymentFailures(Instant since) {
         Integer value = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM audit_logs " +
-                        "WHERE created_at >= DATE_SUB(NOW(), INTERVAL ? HOUR) AND action = 'ORDER_PAY' AND result <> 'SUCCESS'",
+                        "WHERE created_at >= ? AND action = 'ORDER_PAY' AND result <> 'SUCCESS'",
                 Integer.class,
-                hours);
+                Timestamp.from(since));
         return value == null ? 0 : value.intValue();
     }
 
     public int countCancelledOrders(int hours) {
+        return countCancelledOrders(AppClock.nowInstant().minus(hours, ChronoUnit.HOURS));
+    }
+
+    public int countCancelledOrders(Instant since) {
         Integer value = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM member_orders " +
-                        "WHERE cancelled_at IS NOT NULL AND cancelled_at >= DATE_SUB(NOW(), INTERVAL ? HOUR)",
+                        "WHERE cancelled_at IS NOT NULL AND cancelled_at >= ?",
                 Integer.class,
-                hours);
+                Timestamp.from(since));
         return value == null ? 0 : value.intValue();
     }
 

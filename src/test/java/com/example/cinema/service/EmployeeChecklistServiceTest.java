@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.time.LocalDate;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -53,7 +54,8 @@ class EmployeeChecklistServiceTest {
                 eq("螢幕與投影"),
                 eq(true),
                 eq("x".repeat(255)),
-                eq("employee"));
+                eq("employee"),
+                org.mockito.ArgumentMatchers.any(Instant.class));
     }
 
     @Test

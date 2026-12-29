@@ -158,12 +158,13 @@ public class UserService {
         cleanupExpiredResetTokens();
 
         String token = generateResetToken();
-        Instant expiresAt = AppClock.nowInstant().plus(RESET_TOKEN_EXPIRE_MINUTES, ChronoUnit.MINUTES);
+        Instant now = AppClock.nowInstant();
+        Instant expiresAt = now.plus(RESET_TOKEN_EXPIRE_MINUTES, ChronoUnit.MINUTES);
         if (isResetTokenStoreEnabled()) {
             // Invalidate previous active tokens for this member to enforce single active token.
             jdbcTemplate.update(
-                    "UPDATE member_password_reset_tokens SET used_at = NOW() WHERE member_id = ? AND used_at IS NULL",
-                    member.getId());
+                    "UPDATE member_password_reset_tokens SET used_at = ? WHERE member_id = ? AND used_at IS NULL",
+                    java.sql.Timestamp.from(now), member.getId());
             token = insertResetTokenWithRetry(member.getId(), token, expiresAt);
         } else {
             memberResetTokens.entrySet()
@@ -195,18 +196,24 @@ public class UserService {
                 throw invalidResetToken();
             }
             memberId = member.getId();
+            Instant now = AppClock.nowInstant();
             Long tokenMemberId = jdbcTemplate.query(
                     "SELECT member_id FROM member_password_reset_tokens " +
-                            "WHERE token = ? AND used_at IS NULL AND expires_at >= NOW()",
-                    ps -> ps.setString(1, hashResetToken(safeToken)),
+                            "WHERE token = ? AND used_at IS NULL AND expires_at >= ?",
+                    ps -> {
+                        ps.setString(1, hashResetToken(safeToken));
+                        ps.setTimestamp(2, java.sql.Timestamp.from(now));
+                    },
                     rs -> rs.next() ? rs.getLong("member_id") : null);
             if (tokenMemberId == null || tokenMemberId.longValue() != member.getId()) {
                 throw invalidResetToken();
             }
             int consumed = jdbcTemplate.update(
-                    "UPDATE member_password_reset_tokens SET used_at = NOW() " +
-                            "WHERE token = ? AND used_at IS NULL AND expires_at >= NOW()",
-                    hashResetToken(safeToken));
+                    "UPDATE member_password_reset_tokens SET used_at = ? " +
+                            "WHERE token = ? AND used_at IS NULL AND expires_at >= ?",
+                    java.sql.Timestamp.from(now),
+                    hashResetToken(safeToken),
+                    java.sql.Timestamp.from(now));
             if (consumed <= 0) {
                 throw invalidResetToken();
             }
@@ -357,9 +364,9 @@ public class UserService {
     private void revokeMemberResetTokens(Long memberId, String username) {
         if (memberId != null && isResetTokenStoreEnabled()) {
             jdbcTemplate.update(
-                    "UPDATE member_password_reset_tokens SET used_at = NOW() " +
+                    "UPDATE member_password_reset_tokens SET used_at = ? " +
                             "WHERE member_id = ? AND used_at IS NULL",
-                    memberId);
+                    java.sql.Timestamp.from(AppClock.nowInstant()), memberId);
         }
         memberResetTokens.entrySet()
                 .removeIf(entry -> username.equalsIgnoreCase(entry.getValue().username()));

@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Map;
+import java.sql.Timestamp;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -33,6 +34,7 @@ class MaintenanceRequestServiceTest {
         when(jdbcTemplate.update(
                 contains("WHERE id = ? AND status = ?"),
                 eq("it01"),
+                any(Timestamp.class),
                 eq(7L),
                 eq("OPEN")))
                 .thenReturn(0);
@@ -44,6 +46,7 @@ class MaintenanceRequestServiceTest {
         verify(jdbcTemplate).update(
                 contains("WHERE id = ? AND status = ?"),
                 eq("it01"),
+                any(Timestamp.class),
                 eq(7L),
                 eq("OPEN"));
     }

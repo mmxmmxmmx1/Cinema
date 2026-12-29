@@ -74,6 +74,7 @@ public class MemberOrderService {
 
         ShowtimeDetails details = movieService.getShowtimeDetails(movieId, showtimeId);
         String auditorium = details.getShowtime().getAuditorium();
+        int durationMinutes = details.getShowtime().getDurationMinutes();
         reservationService.assertSeatsAvailable(details, requested);
         reservationService.enforcePerScreeningTicketCap(
                 member.getId(),
@@ -91,6 +92,7 @@ public class MemberOrderService {
                 showtimeId,
                 showDate,
                 showStartAt,
+                durationMinutes,
                 auditorium,
                 requested.size(),
                 OrderPolicy.UNIT_PRICE,
@@ -160,7 +162,8 @@ public class MemberOrderService {
             throw new TicketPurchaseRuleViolationException("此訂單狀態不允許取消。");
         }
 
-        int updated = orderDao.markCancelled(orderId, order.status());
+        Instant cancelledAt = AppClock.nowInstant();
+        int updated = orderDao.markCancelled(orderId, order.status(), cancelledAt);
         if (updated != 1) {
             throw new TicketPurchaseRuleViolationException("訂單狀態已被其他操作更新，請重新查詢後再試。");
         }
@@ -170,7 +173,7 @@ public class MemberOrderService {
                 member.getId(),
                 orderId,
                 order.totalPrice(),
-                AppClock.nowInstant());
+                cancelledAt);
         auditLogService.log(
                 "MEMBER",
                 String.valueOf(member.getId()),

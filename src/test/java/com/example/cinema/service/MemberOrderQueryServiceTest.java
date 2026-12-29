@@ -91,7 +91,7 @@ class MemberOrderQueryServiceTest {
     }
 
     @Test
-    @DisplayName("有效訂單片長應從單一電影快照解析")
+    @DisplayName("有效訂單片長應使用建立訂單時的快照")
     void shouldBatchShowtimeDurationLookupForActiveOrders() {
         Instant future = Instant.now().plusSeconds(3600);
         OrderSummaryRow row = new OrderSummaryRow(
@@ -105,18 +105,17 @@ class MemberOrderQueryServiceTest {
                 Instant.now().minusSeconds(60),
                 Instant.now(),
                 LocalDate.now(),
-                future);
+                future,
+                120);
         when(orderDao.findPaidSummariesByMember(7L, 200)).thenReturn(List.of(row));
         when(screeningResolver.resolveWithCurrentFallback(
                 eq("mv-01"), eq("mv-01-st1"), any(LocalDate.class), eq(future)))
                 .thenReturn(future);
-        when(movieService.getMovieCatalogSnapshot(anyCollection()))
-                .thenReturn(Map.of("mv-01", movie("mv-01", "電影一", "mv-01-st1")));
-
         List<OrderSummaryResponse> result = service.listActiveOrders("member01", 5);
 
         assertEquals(1, result.size());
-        verify(movieService).getMovieCatalogSnapshot(anyCollection());
+        assertEquals(120, result.get(0).durationMinutes());
+        verify(movieService, never()).getMovieCatalogSnapshot(anyCollection());
         verify(movieService, never()).getShowtime(anyString(), anyString());
     }
 

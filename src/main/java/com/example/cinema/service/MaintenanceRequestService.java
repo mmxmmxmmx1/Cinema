@@ -105,30 +105,31 @@ public class MaintenanceRequestService {
 
         String safeAssignee = normalizeRequester(assignee);
         String safeNote = normalizeText(note, MAX_NOTE_LEN);
+        Timestamp changedAt = Timestamp.from(AppClock.nowInstant());
 
         int updated = switch (next) {
             case IN_PROGRESS -> jdbcTemplate.update(
                     "UPDATE maintenance_requests " +
-                            "SET status = 'IN_PROGRESS', assignee = ?, started_at = COALESCE(started_at, NOW()) " +
+                            "SET status = 'IN_PROGRESS', assignee = ?, started_at = COALESCE(started_at, ?) " +
                             "WHERE id = ? AND status = ?",
-                    safeAssignee, requestId, current.name());
+                    safeAssignee, changedAt, requestId, current.name());
             case RESOLVED -> jdbcTemplate.update(
                     "UPDATE maintenance_requests " +
-                            "SET status = 'RESOLVED', assignee = ?, resolved_at = NOW(), resolution_note = ? " +
+                            "SET status = 'RESOLVED', assignee = ?, resolved_at = ?, resolution_note = ? " +
                             "WHERE id = ? AND status = ?",
-                    safeAssignee, safeNote, requestId, current.name());
+                    safeAssignee, changedAt, safeNote, requestId, current.name());
             case CLOSED -> jdbcTemplate.update(
                     "UPDATE maintenance_requests " +
-                            "SET status = 'CLOSED', assignee = ?, closed_at = NOW(), closed_by = ?, " +
+                            "SET status = 'CLOSED', assignee = ?, closed_at = ?, closed_by = ?, " +
                             "resolution_note = CASE WHEN ? = '' THEN resolution_note ELSE ? END " +
                             "WHERE id = ? AND status = ?",
-                    safeAssignee, safeOperator, safeNote, safeNote, requestId, current.name());
+                    safeAssignee, changedAt, safeOperator, safeNote, safeNote, requestId, current.name());
             case CANCELLED -> jdbcTemplate.update(
                     "UPDATE maintenance_requests " +
-                            "SET status = 'CANCELLED', assignee = ?, closed_at = NOW(), closed_by = ?, " +
+                            "SET status = 'CANCELLED', assignee = ?, closed_at = ?, closed_by = ?, " +
                             "resolution_note = CASE WHEN ? = '' THEN resolution_note ELSE ? END " +
                             "WHERE id = ? AND status = ?",
-                    safeAssignee, safeOperator, safeNote, safeNote, requestId, current.name());
+                    safeAssignee, changedAt, safeOperator, safeNote, safeNote, requestId, current.name());
             default -> throw new IllegalArgumentException("不支援的維修狀態。");
         };
         if (updated != 1) {

@@ -1,11 +1,14 @@
 package com.example.cinema.service;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.example.cinema.config.AppClock;
 import com.example.cinema.dao.EmployeeAdminDao;
 
 @Service
@@ -19,12 +22,13 @@ public class EmployeeAdminService {
 
     public AuditDashboardData loadAuditDashboard(int hours) {
         int safeHours = Math.max(1, Math.min(168, hours));
-        List<Map<String, Object>> recentFailures = employeeAdminDao.findRecentFailures(safeHours);
-        List<Map<String, Object>> actionStats = employeeAdminDao.findActionStats(safeHours);
-        int totalEvents = employeeAdminDao.countTotalEvents(safeHours);
-        int failedEvents = employeeAdminDao.countFailedEvents(safeHours);
-        int paymentFailures = employeeAdminDao.countPaymentFailures(safeHours);
-        int cancellationCount = employeeAdminDao.countCancelledOrders(safeHours);
+        Instant since = AppClock.nowInstant().minus(safeHours, ChronoUnit.HOURS);
+        List<Map<String, Object>> recentFailures = employeeAdminDao.findRecentFailures(since);
+        List<Map<String, Object>> actionStats = employeeAdminDao.findActionStats(since);
+        int totalEvents = employeeAdminDao.countTotalEvents(since);
+        int failedEvents = employeeAdminDao.countFailedEvents(since);
+        int paymentFailures = employeeAdminDao.countPaymentFailures(since);
+        int cancellationCount = employeeAdminDao.countCancelledOrders(since);
         return new AuditDashboardData(
                 safeHours,
                 recentFailures,

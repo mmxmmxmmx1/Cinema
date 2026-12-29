@@ -42,7 +42,7 @@ import com.example.cinema.service.ApiRateLimitService;
 @DisplayName("MySQL migration 整合測試")
 class MySqlMigrationIntegrationTest {
 
-    private static final String EXPECTED_VERSION = "47";
+    private static final String EXPECTED_VERSION = "48";
 
     @Test
     @DisplayName("應在 MySQL 完整套用 migration 並強制訂單與場次完整性")

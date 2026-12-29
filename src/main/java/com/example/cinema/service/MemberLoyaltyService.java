@@ -105,11 +105,13 @@ public class MemberLoyaltyService {
                     Integer.class,
                     memberId);
             int recalculated = ledgerBalance == null ? 0 : ledgerBalance.intValue();
+            Timestamp updatedAt = Timestamp.from(AppClock.nowInstant());
             jdbcTemplate.update(
-                    "INSERT INTO member_point_balance (member_id, points_balance) VALUES (?, ?) " +
-                            "ON DUPLICATE KEY UPDATE points_balance = VALUES(points_balance), updated_at = NOW()",
+                    "INSERT INTO member_point_balance (member_id, points_balance, updated_at) VALUES (?, ?, ?) " +
+                            "ON DUPLICATE KEY UPDATE points_balance = VALUES(points_balance), updated_at = VALUES(updated_at)",
                     memberId,
-                    recalculated);
+                    recalculated,
+                    updatedAt);
             updatedMembers++;
         }
         return updatedMembers;
@@ -126,10 +128,12 @@ public class MemberLoyaltyService {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         if (isPointLedgerEnabled()) {
             // Atomic deduction: avoid race conditions where concurrent requests over-spend points.
+            Timestamp changedAt = Timestamp.from(AppClock.nowInstant());
             int deducted = jdbcTemplate.update(
-                    "UPDATE member_point_balance SET points_balance = points_balance - ?, updated_at = NOW() " +
+                    "UPDATE member_point_balance SET points_balance = points_balance - ?, updated_at = ? " +
                             "WHERE member_id = ? AND points_balance >= ?",
                     reward.pointsCost(),
+                    changedAt,
                     member.getId(),
                     reward.pointsCost());
             if (deducted <= 0) {
@@ -151,15 +155,17 @@ public class MemberLoyaltyService {
             long redemptionId = extractGeneratedId(keyHolder);
             if (redemptionId > 0) {
                 String eventKey = "REDEEM:" + redemptionId;
+                Timestamp happenedAt = Timestamp.from(AppClock.nowInstant());
                 jdbcTemplate.update(
                         "INSERT IGNORE INTO member_point_ledger " +
                                 "(member_id, event_key, event_type, ref_redemption_id, amount, points_delta, description, happened_at) " +
-                                "VALUES (?, ?, 'REDEEM', ?, 0, ?, ?, NOW())",
+                                "VALUES (?, ?, 'REDEEM', ?, 0, ?, ?, ?)",
                         member.getId(),
                         eventKey,
                         redemptionId,
                         -reward.pointsCost(),
-                        "點數兌換：" + reward.name());
+                        "點數兌換：" + reward.name(),
+                        happenedAt);
             }
 
             Integer updated = jdbcTemplate.queryForObject(

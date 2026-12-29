@@ -12,6 +12,8 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
+import com.example.cinema.config.AppClock;
+
 @Repository
 public class PaymentAttemptDao {
 
@@ -43,15 +45,25 @@ public class PaymentAttemptDao {
             String status,
             String reference,
             String errorMessage) {
+        return completeTransaction(transactionId, status, reference, errorMessage, AppClock.nowInstant());
+    }
+
+    public int completeTransaction(
+            long transactionId,
+            String status,
+            String reference,
+            String errorMessage,
+            Instant completedAt) {
         if (transactionId <= 0) {
             return 0;
         }
         return jdbcTemplate.update(
-                "UPDATE payment_transactions SET status = ?, reference = ?, error_message = ?, completed_at = NOW() " +
+                "UPDATE payment_transactions SET status = ?, reference = ?, error_message = ?, completed_at = ? " +
                         "WHERE id = ? AND status = 'PROCESSING'",
                 status,
                 reference,
                 errorMessage,
+                Timestamp.from(completedAt),
                 transactionId);
     }
 
@@ -74,10 +86,15 @@ public class PaymentAttemptDao {
     }
 
     public int markStaleProcessingUnknown(long orderId, Instant staleBefore) {
+        return markStaleProcessingUnknown(orderId, staleBefore, AppClock.nowInstant());
+    }
+
+    public int markStaleProcessingUnknown(long orderId, Instant staleBefore, Instant completedAt) {
         return jdbcTemplate.update(
                 "UPDATE payment_transactions SET status = 'UNKNOWN', " +
-                        "error_message = 'processing-claim-expired', completed_at = NOW() " +
+                        "error_message = 'processing-claim-expired', completed_at = ? " +
                         "WHERE order_id = ? AND status = 'PROCESSING' AND requested_at < ?",
+                Timestamp.from(completedAt),
                 orderId,
                 Timestamp.from(staleBefore));
     }
@@ -108,10 +125,20 @@ public class PaymentAttemptDao {
     }
 
     public void markIdempotency(long memberId, long orderId, String key, String status) {
+        markIdempotency(memberId, orderId, key, status, AppClock.nowInstant());
+    }
+
+    public void markIdempotency(
+            long memberId,
+            long orderId,
+            String key,
+            String status,
+            Instant updatedAt) {
         jdbcTemplate.update(
-                "UPDATE payment_idempotency SET status = ?, updated_at = NOW() " +
+                "UPDATE payment_idempotency SET status = ?, updated_at = ? " +
                         "WHERE member_id = ? AND order_id = ? AND idempotency_key = ?",
                 status,
+                Timestamp.from(updatedAt),
                 memberId,
                 orderId,
                 key);

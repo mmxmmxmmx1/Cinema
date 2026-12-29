@@ -299,6 +299,7 @@ class UserServiceTest {
 
         verify(jdbcTemplate).update(
                 contains("UPDATE member_password_reset_tokens SET used_at"),
+                any(Timestamp.class),
                 eq(USER_ID));
     }
 

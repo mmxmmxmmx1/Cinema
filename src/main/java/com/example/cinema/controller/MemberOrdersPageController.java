@@ -5,7 +5,6 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -64,7 +63,6 @@ public class MemberOrdersPageController {
             List<OrderSummaryResponse> raw = memberOrderQueryService.listAllOrders(username, 300);
             Instant now = AppClock.nowInstant();
             Map<String, Movie> movieSnapshot = loadMovieSnapshot(raw);
-            Map<String, Integer> durationByShowtime = resolveShowtimeDurations(raw, movieSnapshot);
 
             for (OrderSummaryResponse order : raw) {
                 MemberOrderSummaryVm vm = toVm(order, movieSnapshot);
@@ -74,7 +72,7 @@ public class MemberOrdersPageController {
                     continue;
                 }
                 if ("PAID".equals(status)) {
-                    if (isUpcomingOrInProgress(order, now, durationByShowtime)) {
+                    if (isUpcomingOrInProgress(order, now)) {
                         activePaidOrders.add(vm);
                     } else {
                         historyPaidOrders.add(vm);
@@ -188,41 +186,12 @@ public class MemberOrdersPageController {
                 isPayable(normalizedStatus, o.createdAt()));
     }
 
-    private boolean isUpcomingOrInProgress(OrderSummaryResponse order, Instant now, Map<String, Integer> durationByShowtime) {
+    private boolean isUpcomingOrInProgress(OrderSummaryResponse order, Instant now) {
         if (order == null || order.showStartAt() == null) {
             return false;
         }
-        String key = showtimeKey(order.movieId(), order.showtimeId());
-        int durationMinutes = Math.max(0, durationByShowtime.getOrDefault(key, 0));
-        Instant showEnd = order.showStartAt().plus(durationMinutes, ChronoUnit.MINUTES);
+        Instant showEnd = order.showStartAt().plus(Math.max(0, order.durationMinutes()), ChronoUnit.MINUTES);
         return showEnd.isAfter(now);
-    }
-
-    private Map<String, Integer> resolveShowtimeDurations(
-            List<OrderSummaryResponse> orders,
-            Map<String, Movie> movieSnapshot) {
-        Map<String, Integer> map = new HashMap<>();
-        if (orders == null || orders.isEmpty()) {
-            return map;
-        }
-        for (OrderSummaryResponse order : orders) {
-            if (order == null) {
-                continue;
-            }
-            String key = showtimeKey(order.movieId(), order.showtimeId());
-            if (map.containsKey(key)) {
-                continue;
-            }
-            int duration = findShowtime(movieSnapshot, order.movieId(), order.showtimeId())
-                    .map(showtime -> Math.max(0, showtime.getDurationMinutes()))
-                    .orElse(0);
-            map.put(key, duration);
-        }
-        return map;
-    }
-
-    private static String showtimeKey(String movieId, String showtimeId) {
-        return String.valueOf(movieId) + "|" + String.valueOf(showtimeId);
     }
 
     private String buildPendingRemainLabel(String status, Instant createdAt) {

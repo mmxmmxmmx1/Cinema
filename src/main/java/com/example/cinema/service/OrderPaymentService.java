@@ -277,10 +277,12 @@ public class OrderPaymentService {
         if (!order.status().canTransitionTo(OrderStatus.PAID)) {
             throw new TicketPurchaseRuleViolationException("此訂單狀態無法轉為已付款。");
         }
+        Instant paidAt = AppClock.nowInstant();
         int updated = orderDao.markPaid(
                 preparation.orderId(),
                 gatewayResult.reference(),
-                preparation.mode().name());
+                preparation.mode().name(),
+                paidAt);
         if (updated != 1) {
             throw new TicketPurchaseRuleViolationException("訂單狀態已變更，付款結果無法寫入，請重新查詢訂單。");
         }
@@ -290,7 +292,6 @@ public class OrderPaymentService {
                 preparation.orderId(),
                 preparation.idempotencyKey(),
                 "SUCCEEDED");
-        Instant paidAt = AppClock.nowInstant();
         sideEffectOutboxService.enqueuePaymentSucceeded(
                 preparation.memberId(),
                 preparation.orderId(),
@@ -314,11 +315,13 @@ public class OrderPaymentService {
         String reason = gatewayResult.outcome() == PaymentOutcome.TIMEOUT
                 ? "PAYMENT_TIMEOUT"
                 : "PAYMENT_FAILED";
+        Instant failedAt = AppClock.nowInstant();
         int updated = orderDao.markFailed(
                 order.id(),
                 preparation.mode().name(),
                 gatewayResult.reference(),
-                reason);
+                reason,
+                failedAt);
         if (updated != 1) {
             throw new TicketPurchaseRuleViolationException("訂單狀態已變更，付款失敗結果無法寫入。");
         }
@@ -347,11 +350,13 @@ public class OrderPaymentService {
             PaymentPreparation preparation,
             String status,
             PaymentGatewayResult gatewayResult) {
+        Instant completedAt = AppClock.nowInstant();
         int updated = paymentAttemptDao.completeTransaction(
                 preparation.transactionId(),
                 status,
                 gatewayResult.reference(),
-                gatewayResult.message());
+                gatewayResult.message(),
+                completedAt);
         if (updated != 1) {
             throw new IllegalStateException("付款交易狀態已被其他程序更新");
         }
@@ -359,12 +364,14 @@ public class OrderPaymentService {
 
     private void recordUnknownResult(PaymentPreparation preparation, RuntimeException cause) {
         try {
+            Instant completedAt = AppClock.nowInstant();
             phaseTransaction.executeWithoutResult(status -> {
                 paymentAttemptDao.completeTransaction(
                         preparation.transactionId(),
                         "UNKNOWN",
                         null,
-                        safeErrorMessage(cause));
+                        safeErrorMessage(cause),
+                        completedAt);
                 finishIdempotency(
                         preparation.memberId(),
                         preparation.orderId(),
@@ -385,8 +392,9 @@ public class OrderPaymentService {
     }
 
     private void rejectUnresolvedOrConcurrentPayment(long orderId) {
-        Instant staleBefore = AppClock.nowInstant().minus(PAYMENT_CLAIM_STALE_MINUTES, ChronoUnit.MINUTES);
-        paymentAttemptDao.markStaleProcessingUnknown(orderId, staleBefore);
+        Instant now = AppClock.nowInstant();
+        Instant staleBefore = now.minus(PAYMENT_CLAIM_STALE_MINUTES, ChronoUnit.MINUTES);
+        paymentAttemptDao.markStaleProcessingUnknown(orderId, staleBefore, now);
         if (paymentAttemptDao.hasUnresolvedPayment(orderId)) {
             throw new TicketPurchaseRuleViolationException(UNKNOWN_PAYMENT_MESSAGE);
         }
@@ -419,7 +427,8 @@ public class OrderPaymentService {
     }
 
     private void expireBeforePayment(MemberOrderRecord order) {
-        int updated = orderDao.markExpired(order.id(), "PAYMENT_TIMEOUT");
+        Instant expiredAt = AppClock.nowInstant();
+        int updated = orderDao.markExpired(order.id(), "PAYMENT_TIMEOUT", expiredAt);
         if (updated != 1) {
             throw new TicketPurchaseRuleViolationException("訂單狀態已變更，請重新查詢後再試。");
         }
@@ -455,7 +464,7 @@ public class OrderPaymentService {
                         && existing.updatedAt().isAfter(staleBefore)) {
                     return IdempotencyStartResult.IN_PROGRESS;
                 }
-                paymentAttemptDao.markIdempotency(memberId, orderId, key, "IN_PROGRESS");
+                paymentAttemptDao.markIdempotency(memberId, orderId, key, "IN_PROGRESS", AppClock.nowInstant());
                 return IdempotencyStartResult.NEW;
             }
             paymentAttemptDao.insertIdempotency(memberId, orderId, key);
@@ -481,7 +490,7 @@ public class OrderPaymentService {
             return;
         }
         try {
-            paymentAttemptDao.markIdempotency(memberId, orderId, key, status);
+            paymentAttemptDao.markIdempotency(memberId, orderId, key, status, AppClock.nowInstant());
         } catch (DataAccessException ex) {
             paymentIdempotencyEnabled = Boolean.FALSE;
         }

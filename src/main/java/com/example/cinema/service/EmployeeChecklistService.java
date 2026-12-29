@@ -1,6 +1,7 @@
 package com.example.cinema.service;
 
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -12,6 +13,7 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.example.cinema.config.AppClock;
 import com.example.cinema.dao.EmployeeChecklistDao;
 import com.example.cinema.dao.EmployeeChecklistDao.ChecklistEntryRow;
 import com.example.cinema.dao.EmployeeChecklistDao.ChecklistHistoryRow;
@@ -107,6 +109,7 @@ public class EmployeeChecklistService {
                     trimToLength(command.note(), MAX_NOTE_LENGTH)));
         }
 
+        Instant updatedAt = AppClock.nowInstant();
         for (NormalizedChecklistEntry entry : normalizedEntries) {
             employeeChecklistDao.upsertChecklistEntry(
                     checkDate,
@@ -115,7 +118,8 @@ public class EmployeeChecklistService {
                     entry.itemLabel(),
                     entry.checked(),
                     entry.note(),
-                    normalizedOperator);
+                    normalizedOperator,
+                    updatedAt);
         }
         return normalizedEntries.size();
     }

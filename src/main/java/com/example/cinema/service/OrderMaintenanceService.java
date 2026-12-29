@@ -62,7 +62,8 @@ public class OrderMaintenanceService {
 
         int expired = 0;
         for (MemberOrderRecord order : orders) {
-            int updated = orderDao.markExpired(order.id(), "PAYMENT_TIMEOUT");
+            Instant expiredAt = AppClock.nowInstant();
+            int updated = orderDao.markExpired(order.id(), "PAYMENT_TIMEOUT", expiredAt);
             if (updated <= 0) {
                 continue;
             }
@@ -161,8 +162,9 @@ public class OrderMaintenanceService {
         }
 
         Instant threshold = orderPolicy.pendingThreshold();
+        Instant expiredAt = AppClock.nowInstant();
         for (MemberOrderRecord order : orderDao.findTimedOutOrders(threshold, EXPIRATION_BATCH_SIZE)) {
-            int updated = orderDao.markExpiredBefore(order.id(), threshold);
+            int updated = orderDao.markExpiredBefore(order.id(), threshold, expiredAt);
             if (updated > 0) {
                 pendingToExpired += updated;
                 releasedTickets += reservationService.releaseSeats(order.id());
