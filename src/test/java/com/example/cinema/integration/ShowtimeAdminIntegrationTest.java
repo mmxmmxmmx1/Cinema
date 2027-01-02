@@ -183,6 +183,39 @@ class ShowtimeAdminIntegrationTest {
     }
 
     @Test
+    @DisplayName("另一位管理員等到鎖後，必須看到剛提交的場次")
+    void shouldRejectOverlappingShowtimeAfterConcurrentCommit() throws Exception {
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<IllegalArgumentException> competing = transaction.execute(status -> {
+                jdbcTemplate.queryForList("SELECT lock_id FROM cinema_schedule_lock WHERE lock_id = 1 FOR UPDATE");
+                CountDownLatch started = new CountDownLatch(1);
+                Future<IllegalArgumentException> second = executor.submit(() -> {
+                    started.countDown();
+                    try {
+                        movieService.saveShowtimeOverride("mv-02", "second", "08:15", 30, "3號廳", "admin02");
+                        return null;
+                    } catch (IllegalArgumentException ex) {
+                        return ex;
+                    }
+                });
+                await(started);
+                assertThrows(TimeoutException.class, () -> second.get(150, TimeUnit.MILLISECONDS));
+                movieService.saveShowtimeOverride("mv-01", "first", "08:05", 30, "3號廳", "admin01");
+                return second;
+            });
+
+            IllegalArgumentException error = competing.get(3, TimeUnit.SECONDS);
+            assertTrue(error != null && error.getMessage().contains("時間重疊"));
+            assertEquals(1, jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM showtime_overrides WHERE showtime_id IN ('first', 'second')", Integer.class));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
     @DisplayName("已有未來鎖位的場次不得改時間或停用")
     void shouldRejectEditingOrDisablingShowtimeWithActiveTickets() {
         jdbcTemplate.update(

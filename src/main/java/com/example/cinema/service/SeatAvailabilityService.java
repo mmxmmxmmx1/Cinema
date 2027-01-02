@@ -2,11 +2,10 @@ package com.example.cinema.service;
 
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
+import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,7 +13,6 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import com.example.cinema.config.AppClock;
 import com.example.cinema.exception.ServiceUnavailableException;
 import com.example.cinema.model.SeatLayout;
 import com.example.cinema.model.SeatStatus;
@@ -27,9 +25,6 @@ public class SeatAvailabilityService {
 
     private static final int ROW_COUNT = 12;
     private static final int COLUMN_COUNT = 8;
-
-    @Value("${app.order.pending-timeout-minutes:15}")
-    private int pendingTimeoutMinutes = 15;
 
     @Value("${app.data-access.fallback-enabled:false}")
     private boolean fallbackEnabled;
@@ -51,7 +46,7 @@ public class SeatAvailabilityService {
 
     public SeatLayout getSeatLayout(String movieId, String showtimeId, Instant showStartAt) {
         if (showStartAt == null) {
-            throw new IllegalArgumentException("Show start time is required");
+            throw new IllegalArgumentException("缺少場次開演時間。");
         }
         return new SeatLayout(
                 showtimeId,
@@ -61,28 +56,21 @@ public class SeatAvailabilityService {
     }
 
     private List<SeatStatus> generateSeats(String movieId, String showtimeId, Instant showStartAt) {
-        Map<String, Boolean> reservedLookup = new HashMap<>();
+        Set<String> reservedSeats = new HashSet<>();
 
-        // Overlay real booked seats (persisted purchases).
+        // A hold blocks a new reservation until its database row is actually removed.
         if (jdbcTemplate != null) {
             try {
-                Instant holdThreshold = AppClock.nowInstant()
-                        .minus(Math.max(1, pendingTimeoutMinutes), ChronoUnit.MINUTES);
                 List<String> booked = jdbcTemplate.queryForList(
-                        "SELECT mt.seat_id " +
-                                "FROM member_tickets mt " +
-                                "LEFT JOIN member_orders mo ON mo.id = mt.order_id " +
-                                "WHERE mt.movie_id = ? AND mt.showtime_id = ? AND mt.show_start_at = ? " +
-                                "AND (mt.order_id IS NULL OR mo.status = 'PAID' " +
-                                "OR (mo.status IN ('PENDING', 'FAILED') AND mo.created_at >= ?))",
+                        "SELECT seat_id FROM member_tickets " +
+                                "WHERE movie_id = ? AND showtime_id = ? AND show_start_at = ?",
                         String.class,
                         movieId,
                         showtimeId,
-                        Timestamp.from(showStartAt),
-                        Timestamp.from(holdThreshold));
+                        Timestamp.from(showStartAt));
                 for (String seatId : booked) {
                     if (seatId != null && !seatId.isBlank()) {
-                        reservedLookup.put(seatId.trim(), Boolean.TRUE);
+                        reservedSeats.add(seatId.trim());
                     }
                 }
             } catch (DataAccessException ex) {
@@ -96,7 +84,7 @@ public class SeatAvailabilityService {
         for (int row = 0; row < ROW_COUNT; row++) {
             for (int col = 0; col < COLUMN_COUNT; col++) {
                 String seatId = buildSeatId(row, col);
-                seats.add(new SeatStatus(seatId, reservedLookup.containsKey(seatId)));
+                seats.add(new SeatStatus(seatId, reservedSeats.contains(seatId)));
             }
         }
         return seats;

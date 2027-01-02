@@ -2,7 +2,6 @@ package com.example.cinema.service;
 
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -27,19 +26,16 @@ public class OrderReservationService {
     private final OrderReservationDao reservationDao;
     private final MemberOrderDao orderDao;
     private final MovieService movieService;
-    private final OrderPolicy orderPolicy;
     private final OrderScreeningResolver screeningResolver;
 
     public OrderReservationService(
             OrderReservationDao reservationDao,
             MemberOrderDao orderDao,
             MovieService movieService,
-            OrderPolicy orderPolicy,
             OrderScreeningResolver screeningResolver) {
         this.reservationDao = reservationDao;
         this.orderDao = orderDao;
         this.movieService = movieService;
-        this.orderPolicy = orderPolicy;
         this.screeningResolver = screeningResolver;
     }
 
@@ -62,14 +58,11 @@ public class OrderReservationService {
             int requestedCount,
             Long excludedOrderId) {
         Instant showStartAt = movieService.resolveShowStartInstant(movieId, showtimeId);
-        Instant holdThreshold = AppClock.nowInstant()
-                .minus(orderPolicy.pendingTimeoutMinutes(), ChronoUnit.MINUTES);
         int existing = reservationDao.countActiveTickets(
                 memberId,
                 movieId,
                 showtimeId,
                 showStartAt,
-                holdThreshold,
                 excludedOrderId);
         if (existing + requestedCount > OrderPolicy.MAX_TICKETS_PER_SCREENING_PER_MEMBER) {
             int remaining = Math.max(0, OrderPolicy.MAX_TICKETS_PER_SCREENING_PER_MEMBER - existing);

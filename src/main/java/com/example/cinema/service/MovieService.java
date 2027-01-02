@@ -492,7 +492,6 @@ public class MovieService {
         String safeAuditorium = normalizeAuditorium(auditorium);
         String safeOperator = operator == null || operator.isBlank() ? "unknown" : operator.trim();
 
-        Showtime current = getShowtime(safeMovieId, safeShowtimeId).orElse(null);
         movieScheduleService.saveShowtimeOverride(
                 safeMovieId,
                 safeShowtimeId,
@@ -500,8 +499,7 @@ public class MovieService {
                 safeDuration,
                 safeAuditorium,
                 safeOperator,
-                current,
-                getMovies());
+                () -> movieScheduleService.applyOverrides(effectiveCatalog()));
     }
 
     private Map<String, Movie> effectiveCatalog() {
@@ -641,7 +639,7 @@ public class MovieService {
     public ShowtimeDetails getShowtimeDetails(String movieId, String showtimeId) {
         Showtime showtime = getShowtime(movieId, showtimeId)
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "Showtime not found for movie " + movieId + " and id " + showtimeId));
+                        "找不到指定電影的場次。"));
 
         SeatLayout layout = seatAvailabilityService.getSeatLayout(
                 movieId,
@@ -659,7 +657,7 @@ public class MovieService {
     public Instant resolveShowStartInstant(String movieId, String showtimeId) {
         Showtime showtime = getShowtime(movieId, showtimeId)
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "Showtime not found for movie " + movieId + " and id " + showtimeId));
+                        "找不到指定電影的場次。"));
 
         return bookingWindowService.resolveShowStartInstant(showtime);
     }

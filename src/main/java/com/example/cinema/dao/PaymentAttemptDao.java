@@ -23,18 +23,19 @@ public class PaymentAttemptDao {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    public long insertTransaction(long orderId, long memberId, int amount, String mode) {
+    public long insertTransaction(long orderId, long memberId, int amount, String mode, Instant requestedAt) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement statement = connection.prepareStatement(
                     "INSERT INTO payment_transactions " +
-                            "(order_id, member_id, amount, mode, gateway, status) " +
-                            "VALUES (?, ?, ?, ?, 'MOCK', 'PROCESSING')",
+                            "(order_id, member_id, amount, mode, gateway, status, requested_at) " +
+                            "VALUES (?, ?, ?, ?, 'MOCK', 'PROCESSING', ?)",
                     Statement.RETURN_GENERATED_KEYS);
             statement.setLong(1, orderId);
             statement.setLong(2, memberId);
             statement.setInt(3, amount);
             statement.setString(4, mode);
+            statement.setTimestamp(5, Timestamp.from(requestedAt));
             return statement;
         }, keyHolder);
         return generatedId(keyHolder);
@@ -57,9 +58,11 @@ public class PaymentAttemptDao {
         if (transactionId <= 0) {
             return 0;
         }
+        // The original attempt can still finish after the stale sweep; a retry cannot claim it.
         return jdbcTemplate.update(
                 "UPDATE payment_transactions SET status = ?, reference = ?, error_message = ?, completed_at = ? " +
-                        "WHERE id = ? AND status = 'PROCESSING'",
+                        "WHERE id = ? AND (status = 'PROCESSING' " +
+                        "OR (status = 'UNKNOWN' AND error_message = 'processing-claim-expired'))",
                 status,
                 reference,
                 errorMessage,
@@ -67,33 +70,28 @@ public class PaymentAttemptDao {
                 transactionId);
     }
 
-    public boolean hasProcessingPayment(long orderId) {
-        Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM payment_transactions " +
-                        "WHERE order_id = ? AND status = 'PROCESSING'",
-                Integer.class,
+    public List<String> findBlockingStatusesForUpdate(long orderId) {
+        return jdbcTemplate.queryForList(
+                "SELECT status FROM payment_transactions WHERE order_id = ? " +
+                        "AND status IN ('PROCESSING', 'UNKNOWN', 'REQUIRES_REFUND') FOR UPDATE",
+                String.class,
                 orderId);
-        return count != null && count.intValue() > 0;
     }
 
-    public boolean hasUnresolvedPayment(long orderId) {
-        Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM payment_transactions " +
-                        "WHERE order_id = ? AND status IN ('UNKNOWN', 'REQUIRES_REFUND')",
-                Integer.class,
-                orderId);
-        return count != null && count.intValue() > 0;
-    }
-
-    public int markStaleProcessingUnknown(long orderId, Instant staleBefore) {
-        return markStaleProcessingUnknown(orderId, staleBefore, AppClock.nowInstant());
-    }
-
-    public int markStaleProcessingUnknown(long orderId, Instant staleBefore, Instant completedAt) {
+    public int markStaleProcessingUnknown(Instant staleBefore, Instant completedAt) {
         return jdbcTemplate.update(
                 "UPDATE payment_transactions SET status = 'UNKNOWN', " +
                         "error_message = 'processing-claim-expired', completed_at = ? " +
-                        "WHERE order_id = ? AND status = 'PROCESSING' AND requested_at < ?",
+                        "WHERE status = 'PROCESSING' AND requested_at <= ?",
+                Timestamp.from(completedAt),
+                Timestamp.from(staleBefore));
+    }
+
+    public int markStaleProcessingUnknownForOrder(long orderId, Instant staleBefore, Instant completedAt) {
+        return jdbcTemplate.update(
+                "UPDATE payment_transactions SET status = 'UNKNOWN', " +
+                        "error_message = 'processing-claim-expired', completed_at = ? " +
+                        "WHERE order_id = ? AND status = 'PROCESSING' AND requested_at <= ?",
                 Timestamp.from(completedAt),
                 orderId,
                 Timestamp.from(staleBefore));

@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -82,13 +83,19 @@ public class MovieScheduleService {
             int durationMinutes,
             String auditorium,
             String operator,
-            Showtime current,
-            Collection<Movie> activeMovies) {
+            Supplier<Map<String, Movie>> loadCatalog) {
         if (jdbcTemplate == null) {
             throw new IllegalStateException("資料庫尚未就緒，無法寫入場次。");
         }
         lockScheduleAndMovie(movieId, true);
 
+        // Start the catalog read after acquiring the locks, so it includes the last committed edit.
+        Map<String, Movie> catalog = loadCatalog.get();
+        Movie movie = catalog.get(movieId);
+        Showtime current = movie == null ? null : movie.getShowtimes().stream()
+                .filter(showtime -> showtimeId.equals(showtime.getId()))
+                .findFirst()
+                .orElse(null);
         if (current != null) {
             boolean changed = !startTime.equals(current.getStartTime())
                     || durationMinutes != current.getDurationMinutes()
@@ -97,7 +104,7 @@ public class MovieScheduleService {
                 assertNoActiveTickets(movieId, showtimeId);
             }
         }
-        assertNoShowtimeConflict(movieId, showtimeId, startTime, durationMinutes, auditorium, activeMovies);
+        assertNoShowtimeConflict(movieId, showtimeId, startTime, durationMinutes, auditorium, catalog.values());
 
         int updated = jdbcTemplate.update(
                 "UPDATE showtime_overrides SET start_time = ?, duration_minutes = ?, auditorium = ?, enabled = 1, updated_by = ? " +

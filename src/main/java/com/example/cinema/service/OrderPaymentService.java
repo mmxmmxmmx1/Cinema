@@ -6,7 +6,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -28,6 +31,7 @@ import com.example.cinema.model.User;
 @Service
 public class OrderPaymentService {
 
+    private static final Logger log = LoggerFactory.getLogger(OrderPaymentService.class);
     private static final int PAYMENT_CLAIM_STALE_MINUTES = 2;
     private static final String UNKNOWN_PAYMENT_MESSAGE =
             "付款結果尚待確認，為避免重複扣款，請勿再次付款並聯絡客服。";
@@ -92,6 +96,9 @@ public class OrderPaymentService {
         if (preparation == null) {
             throw new TicketPurchaseRuleViolationException("無法建立付款請求，請稍後再試。");
         }
+        if (preparation.rejection() != null) {
+            throw new TicketPurchaseRuleViolationException(preparation.rejection());
+        }
         if (preparation.completed()) {
             return queryService.getOrderDetail(preparation.memberId(), preparation.orderId());
         }
@@ -146,11 +153,10 @@ public class OrderPaymentService {
     }
 
     void assertCancellationAllowed(long orderId) {
-        if (paymentAttemptDao.hasProcessingPayment(orderId)) {
-            throw new TicketPurchaseRuleViolationException("付款請求處理中，完成前無法取消訂單。");
-        }
-        if (paymentAttemptDao.hasUnresolvedPayment(orderId)) {
-            throw new TicketPurchaseRuleViolationException(UNKNOWN_PAYMENT_MESSAGE);
+        String blocked = paymentBlockMessage(paymentAttemptDao.findBlockingStatusesForUpdate(orderId),
+                "付款請求處理中，完成前無法取消訂單。");
+        if (blocked != null) {
+            throw new TicketPurchaseRuleViolationException(blocked);
         }
     }
 
@@ -179,7 +185,17 @@ public class OrderPaymentService {
             throw new TicketPurchaseRuleViolationException("此訂單已逾時失效，請重新下單。");
         }
 
-        rejectUnresolvedOrConcurrentPayment(orderId);
+        List<String> blockingStatuses = paymentAttemptDao.findBlockingStatusesForUpdate(orderId);
+        if (blockingStatuses.contains("PROCESSING")) {
+            Instant now = AppClock.nowInstant();
+            if (paymentAttemptDao.markStaleProcessingUnknownForOrder(orderId, staleBefore(now), now) > 0) {
+                return PaymentPreparation.rejected(UNKNOWN_PAYMENT_MESSAGE);
+            }
+        }
+        String blocked = paymentBlockMessage(blockingStatuses, "付款請求處理中，請稍候再刷新。");
+        if (blocked != null) {
+            return PaymentPreparation.rejected(blocked);
+        }
 
         if (orderPolicy.isPastPendingTimeout(order.createdAt())) {
             expireBeforePayment(order);
@@ -227,7 +243,8 @@ public class OrderPaymentService {
                 orderId,
                 member.getId(),
                 order.totalPrice(),
-                mode.name());
+                mode.name(),
+                AppClock.nowInstant());
         if (transactionId <= 0) {
             throw new TicketPurchaseRuleViolationException("無法建立付款交易，請稍後再試。");
         }
@@ -391,16 +408,27 @@ public class OrderPaymentService {
         }
     }
 
-    private void rejectUnresolvedOrConcurrentPayment(long orderId) {
-        Instant now = AppClock.nowInstant();
-        Instant staleBefore = now.minus(PAYMENT_CLAIM_STALE_MINUTES, ChronoUnit.MINUTES);
-        paymentAttemptDao.markStaleProcessingUnknown(orderId, staleBefore, now);
-        if (paymentAttemptDao.hasUnresolvedPayment(orderId)) {
-            throw new TicketPurchaseRuleViolationException(UNKNOWN_PAYMENT_MESSAGE);
+    @Scheduled(
+            fixedDelayString = "${app.order.expire-check-ms:60000}",
+            initialDelayString = "${app.order.expire-check-ms:60000}")
+    public void recoverStalePaymentAttempts() {
+        try {
+            Instant now = AppClock.nowInstant();
+            phaseTransaction.executeWithoutResult(status -> paymentAttemptDao.markStaleProcessingUnknown(staleBefore(now), now));
+        } catch (RuntimeException ex) {
+            log.warn("Skip stale payment recovery: {}", ex.getClass().getSimpleName());
         }
-        if (paymentAttemptDao.hasProcessingPayment(orderId)) {
-            throw new TicketPurchaseRuleViolationException("付款請求處理中，請稍候再刷新。");
+    }
+
+    private static String paymentBlockMessage(List<String> statuses, String processingMessage) {
+        if (statuses.contains("UNKNOWN") || statuses.contains("REQUIRES_REFUND")) {
+            return UNKNOWN_PAYMENT_MESSAGE;
         }
+        return statuses.contains("PROCESSING") ? processingMessage : null;
+    }
+
+    private static Instant staleBefore(Instant now) {
+        return now.minus(PAYMENT_CLAIM_STALE_MINUTES, ChronoUnit.MINUTES);
     }
 
     private void ensureExpectedSeatHolds(
@@ -569,7 +597,8 @@ public class OrderPaymentService {
             int amount,
             PaymentMode mode,
             String idempotencyKey,
-            boolean completed) {
+            boolean completed,
+            String rejection) {
 
         private static PaymentPreparation pending(
                 long transactionId,
@@ -585,11 +614,16 @@ public class OrderPaymentService {
                     amount,
                     mode,
                     idempotencyKey,
-                    false);
+                    false,
+                    null);
         }
 
         private static PaymentPreparation completed(long memberId, long orderId) {
-            return new PaymentPreparation(0, orderId, memberId, 0, PaymentMode.SUCCESS, "", true);
+            return new PaymentPreparation(0, orderId, memberId, 0, PaymentMode.SUCCESS, "", true, null);
+        }
+
+        private static PaymentPreparation rejected(String reason) {
+            return new PaymentPreparation(0, 0, 0, 0, null, "", false, reason);
         }
     }
 

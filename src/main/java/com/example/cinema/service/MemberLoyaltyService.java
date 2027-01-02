@@ -15,6 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.example.cinema.config.AppClock;
@@ -85,31 +86,23 @@ public class MemberLoyaltyService {
         return REWARD_OPTIONS;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public int recalculateAllMemberPointBalances() {
-        List<Long> memberIds = jdbcTemplate.queryForList("SELECT id FROM members", Long.class);
-        int updatedMembers = 0;
+        List<Long> memberIds = jdbcTemplate.queryForList("SELECT id FROM members ORDER BY id", Long.class);
         for (Long memberId : memberIds) {
-            if (memberId == null) {
-                continue;
-            }
+            lockPointBalance(memberId);
+            // Read the latest committed ledger after acquiring the same row lock as point writers.
             Integer ledgerBalance = jdbcTemplate.queryForObject(
                     "SELECT COALESCE(SUM(points_delta), 0) FROM member_point_ledger WHERE member_id = ?",
                     Integer.class,
                     memberId);
-            int recalculated = ledgerBalance == null ? 0 : ledgerBalance.intValue();
-            Timestamp updatedAt = Timestamp.from(AppClock.nowInstant());
             jdbcTemplate.update(
-                    "INSERT INTO member_point_balance (member_id, points_balance, updated_at) VALUES (?, ?, ?) " +
-                            "ON DUPLICATE KEY UPDATE points_balance = ?, updated_at = ?",
-                    memberId,
-                    recalculated,
-                    updatedAt,
-                    recalculated,
-                    updatedAt);
-            updatedMembers++;
+                    "UPDATE member_point_balance SET points_balance = ?, updated_at = ? WHERE member_id = ?",
+                    ledgerBalance,
+                    Timestamp.from(AppClock.nowInstant()),
+                    memberId);
         }
-        return updatedMembers;
+        return memberIds.size();
     }
 
     @Transactional
@@ -121,56 +114,51 @@ public class MemberLoyaltyService {
                 .orElseThrow(() -> new TicketPurchaseRuleViolationException("找不到該兌換項目。"));
         requirePointLedger();
 
-        KeyHolder keyHolder = new GeneratedKeyHolder();
-        {
-            // Atomic deduction: avoid race conditions where concurrent requests over-spend points.
-            Timestamp changedAt = Timestamp.from(AppClock.nowInstant());
-            int deducted = jdbcTemplate.update(
-                    "UPDATE member_point_balance SET points_balance = points_balance - ?, updated_at = ? " +
-                            "WHERE member_id = ? AND points_balance >= ?",
-                    reward.pointsCost(),
-                    changedAt,
-                    member.getId(),
-                    reward.pointsCost());
-            if (deducted <= 0) {
-                throw new TicketPurchaseRuleViolationException("點數不足，無法兌換「" + reward.name() + "」。");
-            }
-
-            jdbcTemplate.update(con -> {
-                var ps = con.prepareStatement(
-                        "INSERT INTO member_point_redemptions (member_id, reward_code, reward_name, points_spent, note) VALUES (?, ?, ?, ?, ?)",
-                        new String[] { "id" });
-                ps.setLong(1, member.getId());
-                ps.setString(2, reward.code());
-                ps.setString(3, reward.name());
-                ps.setInt(4, reward.pointsCost());
-                ps.setString(5, "會員手動兌換");
-                return ps;
-            }, keyHolder);
-
-            long redemptionId = extractGeneratedId(keyHolder);
-            if (redemptionId > 0) {
-                String eventKey = "REDEEM:" + redemptionId;
-                Timestamp happenedAt = Timestamp.from(AppClock.nowInstant());
-                jdbcTemplate.update(
-                        "INSERT IGNORE INTO member_point_ledger " +
-                                "(member_id, event_key, event_type, ref_redemption_id, amount, points_delta, description, happened_at) " +
-                                "VALUES (?, ?, 'REDEEM', ?, 0, ?, ?, ?)",
-                        member.getId(),
-                        eventKey,
-                        redemptionId,
-                        -reward.pointsCost(),
-                        "點數兌換：" + reward.name(),
-                        happenedAt);
-            }
-
-            Integer updated = jdbcTemplate.queryForObject(
-                    "SELECT points_balance FROM member_point_balance WHERE member_id = ?",
-                    Integer.class,
-                    member.getId());
-            return updated == null ? 0 : updated.intValue();
+        Timestamp changedAt = Timestamp.from(AppClock.nowInstant());
+        int deducted = jdbcTemplate.update(
+                "UPDATE member_point_balance SET points_balance = points_balance - ?, updated_at = ? " +
+                        "WHERE member_id = ? AND points_balance >= ?",
+                reward.pointsCost(),
+                changedAt,
+                member.getId(),
+                reward.pointsCost());
+        if (deducted <= 0) {
+            throw new TicketPurchaseRuleViolationException("點數不足，無法兌換「" + reward.name() + "」。");
         }
 
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(con -> {
+            var ps = con.prepareStatement(
+                    "INSERT INTO member_point_redemptions (member_id, reward_code, reward_name, points_spent, note) VALUES (?, ?, ?, ?, ?)",
+                    new String[] { "id" });
+            ps.setLong(1, member.getId());
+            ps.setString(2, reward.code());
+            ps.setString(3, reward.name());
+            ps.setInt(4, reward.pointsCost());
+            ps.setString(5, "會員手動兌換");
+            return ps;
+        }, keyHolder);
+
+        long redemptionId = extractGeneratedId(keyHolder);
+        if (redemptionId <= 0) {
+            throw new DataAccessResourceFailureException("無法取得點數兌換紀錄編號");
+        }
+        jdbcTemplate.update(
+                "INSERT INTO member_point_ledger " +
+                        "(member_id, event_key, event_type, ref_redemption_id, amount, points_delta, description, happened_at) " +
+                        "VALUES (?, ?, 'REDEEM', ?, 0, ?, ?, ?)",
+                member.getId(),
+                "REDEEM:" + redemptionId,
+                redemptionId,
+                -reward.pointsCost(),
+                "點數兌換：" + reward.name(),
+                changedAt);
+
+        Integer updated = jdbcTemplate.queryForObject(
+                "SELECT points_balance FROM member_point_balance WHERE member_id = ?",
+                Integer.class,
+                member.getId());
+        return updated == null ? 0 : updated.intValue();
     }
 
     @Transactional
@@ -183,6 +171,7 @@ public class MemberLoyaltyService {
         if (points <= 0) {
             return;
         }
+        lockPointBalance(memberId);
         String eventKey = "ORDER_PAID:" + orderId;
         int inserted;
         try {
@@ -219,12 +208,8 @@ public class MemberLoyaltyService {
             return;
         }
 
-        Integer paidLogCount = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM member_point_ledger WHERE member_id = ? AND event_key = ?",
-                Integer.class,
-                memberId,
-                "ORDER_PAID:" + orderId);
-        if (paidLogCount == null || paidLogCount.intValue() <= 0) {
+        lockPointBalance(memberId);
+        if (!pointEventExists(memberId, "ORDER_PAID:" + orderId)) {
             return;
         }
 
@@ -284,13 +269,20 @@ public class MemberLoyaltyService {
         return AppClock.nowInstant().minus(pointLogRetentionDays, ChronoUnit.DAYS);
     }
 
+    private void lockPointBalance(long memberId) {
+        // The upsert also locks the first balance row for members who have no points yet.
+        jdbcTemplate.update(
+                "INSERT INTO member_point_balance (member_id, points_balance) VALUES (?, 0) " +
+                        "ON DUPLICATE KEY UPDATE points_balance = points_balance",
+                memberId);
+    }
+
     private void incrementPointBalance(long memberId, int delta) {
         jdbcTemplate.update(
-                "INSERT INTO member_point_balance (member_id, points_balance) VALUES (?, ?) " +
-                        "ON DUPLICATE KEY UPDATE points_balance = points_balance + ?",
-                memberId,
+                "UPDATE member_point_balance SET points_balance = points_balance + ?, updated_at = ? WHERE member_id = ?",
                 delta,
-                delta);
+                Timestamp.from(AppClock.nowInstant()),
+                memberId);
     }
 
     private void requirePointLedger() {
@@ -300,12 +292,11 @@ public class MemberLoyaltyService {
     }
 
     private boolean pointEventExists(long memberId, String eventKey) {
-        Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM member_point_ledger WHERE member_id = ? AND event_key = ?",
-                Integer.class,
+        return !jdbcTemplate.queryForList(
+                "SELECT id FROM member_point_ledger WHERE member_id = ? AND event_key = ? FOR UPDATE",
+                Long.class,
                 memberId,
-                eventKey);
-        return count != null && count.intValue() > 0;
+                eventKey).isEmpty();
     }
 
     private boolean isPointLedgerEnabled() {

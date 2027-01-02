@@ -37,10 +37,11 @@ class FakeElement {
   }
 }
 
-test('boot errors render runtime details as text rather than HTML', async () => {
+test('boot errors keep runtime details in the console and off the page', async () => {
   const source = await readFile(loaderPath, 'utf8');
   const root = new FakeElement('div');
   const listeners = new Map();
+  const diagnostics = [];
   const document = {
     getElementById(id) {
       return id === 'root' ? root : null;
@@ -68,6 +69,7 @@ test('boot errors render runtime details as text rather than HTML', async () => 
   const context = {
     window,
     document,
+    console: { error: (...args) => diagnostics.push(args.join(' ')) },
     Event: class Event {
       constructor(type) {
         this.type = type;
@@ -94,7 +96,9 @@ test('boot errors render runtime details as text rather than HTML', async () => 
   assert.equal(root.innerHtmlWrites.length, 0);
   assert.equal(root.children.length, 1);
   const panel = root.children[0];
-  assert.equal(panel.children.length, 3);
-  assert.match(panel.children[1].textContent, /<img src=x onerror=alert\(1\)>/);
+  assert.equal(panel.children.length, 2);
+  assert.equal(panel.children[0].textContent, '前端載入失敗');
+  assert.equal(panel.children[1].textContent, '請重新整理頁面後再試。');
+  assert.match(diagnostics.join('\n'), /<img src=x onerror=alert\(1\)>/);
   assert.doesNotMatch(source, /\.innerHTML\s*=/);
 });

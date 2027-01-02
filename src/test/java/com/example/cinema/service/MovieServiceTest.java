@@ -326,7 +326,6 @@ class MovieServiceTest {
                 eq(String.class),
                 any(),
                 any(),
-                any(),
                 any()))
                 .thenThrow(new DataAccessResourceFailureException("database unavailable"));
 

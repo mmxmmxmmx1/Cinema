@@ -178,12 +178,26 @@ public class MemberOrdersPageController {
                 fmt(o.cancelledAt()),
                 fmt(o.failedAt()),
                 fmt(o.expiredAt()),
-                o.failureReason(),
+                failureReasonLabel(normalizedStatus, o.failureReason()),
                 o.paymentAttempts(),
                 o.seatIds(),
                 cancelPolicy.allowed(),
                 cancelPolicy.reason(),
                 isPayable(normalizedStatus, o.createdAt()));
+    }
+
+    private static String failureReasonLabel(String status, String reason) {
+        if (reason == null || reason.isBlank()) {
+            return "";
+        }
+        if ("EXPIRED".equals(status)) {
+            return "未在期限內完成付款。";
+        }
+        return switch (reason) {
+            case "PAYMENT_TIMEOUT" -> "付款逾時，請確認訂單狀態後再試。";
+            case "PAYMENT_FAILED" -> "付款未完成，可於訂單逾時前重試。";
+            default -> "付款未完成，請確認訂單狀態。";
+        };
     }
 
     private boolean isUpcomingOrInProgress(OrderSummaryResponse order, Instant now) {

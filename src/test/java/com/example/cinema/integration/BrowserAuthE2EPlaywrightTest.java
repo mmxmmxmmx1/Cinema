@@ -38,6 +38,7 @@ import com.microsoft.playwright.BrowserType;
 import com.microsoft.playwright.Clock.InstallOptions;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
+import com.microsoft.playwright.Route;
 import com.microsoft.playwright.options.WaitUntilState;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -101,6 +102,20 @@ class BrowserAuthE2EPlaywrightTest {
             page = null;
         }
         resetClock();
+    }
+
+    @Test
+    @DisplayName("電影目錄服務暫停時，首頁應顯示繁中提示")
+    void homepageShouldLocalizeMovieApiOutage() {
+        page.route("**/api/movies", route -> route.fulfill(new Route.FulfillOptions()
+                .setStatus(503)
+                .setContentType("text/plain")
+                .setBody("Service unavailable")));
+
+        navigate(baseUrl("/"));
+        var error = page.locator(".error-state");
+        error.waitFor();
+        assertEquals("暫時無法載入電影列表，請稍後再試。", error.innerText());
     }
 
     @Test

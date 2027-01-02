@@ -72,7 +72,7 @@ public class ApiExceptionHandler {
             fields.put(err.getField(), err.getDefaultMessage());
         }
         details.put("fields", fields);
-        return build(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Validation failed", request, details);
+        return build(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "輸入資料格式有誤，請檢查後再試。", request, details);
     }
 
     @ExceptionHandler(Exception.class)
@@ -81,7 +81,7 @@ public class ApiExceptionHandler {
         String path = request == null ? null : request.getRequestURI();
         log.error("Unhandled API exception traceId={} path={}", traceId, path, ex);
         // Don't leak stack traces/implementation details to clients.
-        return build(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Internal server error", request, null);
+        return build(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "系統暫時無法處理，請稍後再試。", request, null);
     }
 
     private ResponseEntity<ApiError> build(HttpStatus status, String code, String message, HttpServletRequest request,

@@ -59,6 +59,7 @@ import com.example.cinema.service.OrderRepairSummary;
 import com.example.cinema.service.OrderSideEffectOutboxProcessor;
 import com.example.cinema.service.PaymentMode;
 import com.example.cinema.service.PaymentGateway;
+import com.example.cinema.service.OrderPaymentService;
 import com.example.cinema.service.MovieService;
 
 @SpringBootTest
@@ -86,6 +87,9 @@ class MemberOrderE2EIntegrationTest {
 
     @Autowired
     private OrderMaintenanceService orderMaintenanceService;
+
+    @Autowired
+    private OrderPaymentService orderPaymentService;
 
     @Autowired
     private MovieService movieService;
@@ -552,7 +556,62 @@ class MemberOrderE2EIntegrationTest {
         orderMaintenanceService.expireTimedOutPendingOrders();
 
         assertEquals("PENDING", memberOrderQueryService.getOrder(MEMBER, created.orderId()).status());
+        assertEquals("PROCESSING", paymentTransactionStatus(created.orderId()));
         assertEquals(1, countTicketsByOrder(created.orderId()));
+    }
+
+    @Test
+    @DisplayName("逾時付款重試遭拒後仍須提交 UNKNOWN，座位不得顯示可選")
+    void shouldCommitUnknownBeforeRejectingRetryAndKeepSeatReserved() {
+        String seat = pickAvailableSeats(1).get(0);
+        OrderDetailResponse order = memberOrderService.createOrder(MEMBER, MOVIE_ID, SHOWTIME_ID, List.of(seat));
+        Timestamp staleAt = Timestamp.from(AppClock.nowInstant().minusSeconds(1800));
+        jdbcTemplate.update(
+                "INSERT INTO payment_transactions (order_id, member_id, amount, mode, gateway, status, requested_at) " +
+                        "SELECT id, member_id, total_price, 'SUCCESS', 'MOCK', 'PROCESSING', ? " +
+                        "FROM member_orders WHERE id = ?",
+                staleAt, order.orderId());
+        jdbcTemplate.update("UPDATE member_orders SET created_at = ? WHERE id = ?", staleAt, order.orderId());
+        assertTrue(isSeatReserved(seat));
+
+        TicketPurchaseRuleViolationException retry = assertThrows(
+                TicketPurchaseRuleViolationException.class,
+                () -> payOrder(MEMBER, order.orderId(), "SUCCESS", "stale-retry"));
+        assertTrue(retry.getMessage().contains("避免重複扣款"));
+        assertEquals("UNKNOWN", paymentTransactionStatus(order.orderId()));
+        TicketPurchaseRuleViolationException cancel = assertThrows(
+                TicketPurchaseRuleViolationException.class,
+                () -> memberOrderService.cancelOrder(MEMBER, order.orderId()));
+        assertTrue(cancel.getMessage().contains("避免重複扣款"));
+        orderMaintenanceService.expireTimedOutPendingOrders();
+
+        assertEquals("PENDING", orderStatus(order.orderId()));
+        assertTrue(isSeatReserved(seat));
+        assertEquals(1, countPaymentTransactions(order.orderId()));
+        verify(paymentGateway, times(0)).charge(any());
+    }
+
+    @Test
+    @DisplayName("排程轉 UNKNOWN 後，原付款的確定結果仍可寫回同一筆交易")
+    void shouldAcceptOriginalPaymentResultAfterStaleRecovery() {
+        OrderDetailResponse order = memberOrderService.createOrder(MEMBER, MOVIE_ID, SHOWTIME_ID, pickAvailableSeats(1));
+        doAnswer(invocation -> {
+            jdbcTemplate.update("UPDATE payment_transactions SET requested_at = ? WHERE order_id = ?",
+                    Timestamp.from(AppClock.nowInstant().minusSeconds(180)), order.orderId());
+            orderPaymentService.recoverStalePaymentAttempts();
+            assertEquals("UNKNOWN", paymentTransactionStatus(order.orderId()));
+            return invocation.callRealMethod();
+        }).when(paymentGateway).charge(any());
+
+        assertEquals("PAID", payOrder(MEMBER, order.orderId(), "SUCCESS", "late-original").status());
+        assertEquals("SUCCESS", paymentTransactionStatus(order.orderId()));
+        assertEquals(1, countPaymentTransactions(order.orderId()));
+        assertEquals(1, countTicketsByOrder(order.orderId()));
+    }
+
+    private boolean isSeatReserved(String seatId) {
+        return movieService.getSeatLayout(MOVIE_ID, SHOWTIME_ID).getSeats().stream()
+                .anyMatch(seat -> seatId.equals(seat.getSeatId()) && seat.isReserved());
     }
 
     @Test

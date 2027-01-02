@@ -23,7 +23,7 @@ Version: v1.0 Portfolio Release
 - 員工後台（每日待辦、影廳檢查表、維修申請）
 - 管理員功能（角色管理、場次管理：新增/更新/停用）
 - API 防刷限流（訂單、通知、註冊與密碼重設）+ Trace Id 錯誤追蹤
-- 密碼重設碼使用 256-bit 隨機值且僅保存 SHA-256 雜湊；只有 `dev`／`test` 會在頁面顯示 demo 重設碼
+- 密碼重設碼使用 256-bit 隨機值且僅保存 SHA-256 雜湊；只有 `dev`／`demo`／`test` 會在頁面顯示 demo 重設碼
 
 ## 目前 Demo 素材
 
@@ -97,7 +97,7 @@ Flyway Migration
 重要：
 - 預設 profile 是 `prod`（`src/main/resources/application.properties`）。
 - 本機開發請明確設定 `SPRING_PROFILES_ACTIVE=dev`（建議使用 `.env`）；`dev` 會要求 MySQL 正常連線。
-- 只有展示內建電影目錄或等待 MySQL 初始化時才使用 `SPRING_PROFILES_ACTIVE=demo`；`demo` 會啟用電影／座位的記憶體 fallback，但登入、訂單、付款與員工功能仍需要 MySQL。
+- 只展示電影目錄時可用 `SPRING_PROFILES_ACTIVE=demo mvn spring-boot:run`，不用先準備 `.env` 或啟動 MySQL。`demo` 不執行 Flyway；登入、訂單、付款與員工功能仍需要已遷移的 MySQL。
 
 啟動前必檢查（避免 `Communications link failure`）：
 
@@ -142,7 +142,7 @@ API 路徑：
 - 舊版 `/member/api/bookings` 與 `/member/api/v1/bookings` 已停用，固定回 `410 Gone`；目前訂單流程使用 `/member/api/orders`
 
 前端資源說明：
-- Vue 由本機靜態檔載入：`/js/vendor/vue.global.prod.js`
+- Vue 由本機靜態檔載入：`/js/vendor/vue.runtime.global.prod.js`
 - 核心前端 JS 不依賴外部 CDN
 - 字型目前仍使用 Google Fonts（`fonts.googleapis.com` / `fonts.gstatic.com`）
 
@@ -217,7 +217,7 @@ Flyway migration 位置：
 - 付款失敗沿用同一筆 `FAILED` 訂單重試；訂單列表與明細可回到原訂單繼續付款，不建立第二筆訂單
 - 付款採兩段短資料庫交易；呼叫金流閘道期間不持有資料庫交易或訂單列鎖
 - 訂單狀態與副作用 outbox 在同一交易提交；通知或點數暫時失敗不回滾訂單，排程會以冪等事件鍵重試
-- 付款結果不明時記為 `UNKNOWN` 並禁止再次付款；取消後才收到成功結果則記為 `REQUIRES_REFUND` 等待對帳
+- 付款處理超過 2 分鐘時轉為 `UNKNOWN`，禁止重試並保留鎖位；同一次付款若稍後回傳確定結果，可完成原交易。取消後才收到成功結果則記為 `REQUIRES_REFUND` 等待對帳
 - `PENDING` 與 `FAILED` 都從建單時間起計算 15 分鐘
 - 開演前 30 分鐘內不可取消已付款訂單
 - 座位占用以「場次開始時間」為範圍，不影響下一場
@@ -327,7 +327,7 @@ npm run check
 
 ### 條件式測試（MySQL Migration）
 
-此測試會在指定 schema 套用所有 Flyway migration、執行 `validate`、確認重跑不會重複套用，並驗證訂單票券／配額外鍵、座位複合識別、預設場次不重疊與 `V46` 轉換保護。migration 會永久留在該 schema，請使用 CI 或其他可拋棄的測試資料庫：
+此測試會在指定 schema 套用所有 Flyway migration、執行 `validate`、確認重跑不會重複套用，並驗證訂單票券／配額外鍵、座位複合識別與 `V46` 轉換保護。也會用實際服務檢查併發儲存不會排出重疊場次、逾時付款保留鎖位、點數重算不覆蓋兌換。請使用 CI 或其他可拋棄的測試資料庫：
 
 ```bash
 MYSQL_TEST_URL='jdbc:mysql://127.0.0.1:3306/cinema_ci?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Taipei' \

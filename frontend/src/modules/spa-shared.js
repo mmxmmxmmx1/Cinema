@@ -4,13 +4,44 @@
   const SESSION_ACTIVITY_STORAGE_KEY = 'cinema:last-user-activity';
 
   const LoadingState = {
-    template: '<div class="loading">Loading…</div>'
+    template: '<div class="loading">載入中…</div>'
   };
 
   const ErrorState = {
     template: '<div class="error-state">{{ message }}</div>',
     props: ['message']
   };
+
+  const CSRF_ERROR_MESSAGE = '表單驗證無效或已過期，請重新整理後再試。';
+  const API_ERROR_MESSAGES = Object.freeze({
+    CSRF_MISSING: CSRF_ERROR_MESSAGE,
+    CSRF_INVALID: CSRF_ERROR_MESSAGE,
+    CSRF_FAILED: CSRF_ERROR_MESSAGE,
+    MEMBER_ACCESS_DENIED: '沒有會員權限，請確認已使用會員帳號登入。',
+    RATE_LIMIT_EXCEEDED: '操作過於頻繁，請稍後再試。',
+    INTERNAL_ERROR: '系統暫時無法處理，請稍後再試。'
+  });
+  const DETAIL_ERROR_CODES = new Set([
+    'SERVICE_UNAVAILABLE', 'VALIDATION_FAILED', 'USER_REGISTRATION_FAILED',
+    'TICKET_RULE_VIOLATION', 'TICKET_CONFLICT', 'ILLEGAL_ARGUMENT'
+  ]);
+
+  async function readApiErrorMessage(response, fallback) {
+    try {
+      if (response.headers.get('content-type')?.includes('application/json')) {
+        const data = await response.json();
+        const code = typeof data?.code === 'string' ? data.code : '';
+        if (Object.hasOwn(API_ERROR_MESSAGES, code)) {
+          return API_ERROR_MESSAGES[code];
+        }
+        if (DETAIL_ERROR_CODES.has(code) && typeof data.message === 'string'
+            && /\p{Script=Han}/u.test(data.message)) {
+          return data.message.trim();
+        }
+      }
+    } catch (_) {}
+    return fallback;
+  }
 
   // Global auth state for the SPA (member vs employee vs anonymous).
   const authStore = Vue.reactive({
@@ -369,35 +400,6 @@
         } catch (_) {}
         return token || this.getCookie('XSRF-TOKEN');
       },
-      async readApiErrorMessage(response, fallbackMessage) {
-        let message = fallbackMessage;
-        try {
-          const contentType = (response.headers && response.headers.get('content-type')) || '';
-          if (contentType.includes('application/json')) {
-            const data = await response.json();
-            const code = data && typeof data.code === 'string' ? data.code.trim().toUpperCase() : '';
-            if (code === 'CSRF_MISSING' || code === 'CSRF_INVALID' || code === 'CSRF_FAILED') {
-              return 'CSRF token 無效或已過期，請重新整理後再試。';
-            }
-            if (data && typeof data.message === 'string' && data.message.trim()) {
-              return data.message.trim();
-            }
-            const fields = data && data.details && data.details.fields;
-            if (fields && typeof fields === 'object') {
-              const firstKey = Object.keys(fields)[0];
-              if (firstKey && fields[firstKey]) {
-                return String(fields[firstKey]);
-              }
-            }
-            return message;
-          }
-          const text = await response.text();
-          if (text && text.trim() && !/<!doctype html/i.test(text)) {
-            return text.trim().slice(0, 300);
-          }
-        } catch (_) {}
-        return message;
-      },
       async submitRegister() {
         if (this.registerSubmitting) return;
         this.registerError = null;
@@ -458,19 +460,16 @@
           }
 
           if (!res.ok) {
-            let message = await this.readApiErrorMessage(res, '註冊失敗，請稍後再試。');
-            if (res.status === 403 && (!message || message === 'Forbidden')) {
-              message = 'CSRF token 無效或已過期，請重新整理頁面後再試。';
-            }
-            this.registerError = message;
+            const fallback = res.status === 403 ? CSRF_ERROR_MESSAGE : '註冊失敗，請稍後再試。';
+            this.registerError = await readApiErrorMessage(res, fallback);
             return;
           }
 
           this.registerSuccess = '註冊成功，請使用新帳號登入會員。';
           this.registerForm.password = '';
           this.registerForm.confirmPassword = '';
-        } catch (err) {
-          this.registerError = (err && err.message) ? err.message : '註冊失敗，請稍後再試。';
+        } catch (_) {
+          this.registerError = '註冊失敗，請稍後再試。';
         } finally {
           this.registerSubmitting = false;
         }
@@ -495,11 +494,8 @@
             res = await doLogout(xsrf);
           }
           if (!res.ok && res.status !== 302) {
-            let message = await this.readApiErrorMessage(res, `登出失敗（${res.status}）`);
-            if (res.status === 403) {
-              message = '會員登出失敗：CSRF token 無效或已過期，請重新整理後再試。';
-            }
-            this.actionError = message;
+            const fallback = res.status === 403 ? CSRF_ERROR_MESSAGE : '會員登出失敗，請稍後再試。';
+            this.actionError = await readApiErrorMessage(res, fallback);
             return;
           }
         } catch (_) {
@@ -529,11 +525,8 @@
             res = await doLogout(xsrf);
           }
           if (!res.ok && res.status !== 302) {
-            let message = await this.readApiErrorMessage(res, `員工登出失敗（${res.status}）`);
-            if (res.status === 403) {
-              message = '員工登出失敗：CSRF token 無效或已過期，請重新整理後再試。';
-            }
-            this.actionError = message;
+            const fallback = res.status === 403 ? CSRF_ERROR_MESSAGE : '員工登出失敗，請稍後再試。';
+            this.actionError = await readApiErrorMessage(res, fallback);
             return;
           }
         } catch (_) {
@@ -933,6 +926,8 @@
   window.CinemaSpaShared = Object.freeze({
     LoadingState,
     ErrorState,
+    readApiErrorMessage,
+    CSRF_ERROR_MESSAGE,
     authStore,
     refreshMemberAuth,
     currentSpaPath,

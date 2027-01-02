@@ -56,7 +56,7 @@
         </div>
         <div class="member-grid" th:if="${order.failureReason != null && !#strings.isEmpty(order.failureReason)}">
             <div class="member-meta">失敗原因</div>
-            <div th:text="${order.failureReason}">PAYMENT_FAILED</div>
+            <div th:text="${order.failureReason}">付款未完成</div>
         </div>
         <div class="member-grid">
             <div class="member-meta">付款嘗試</div>

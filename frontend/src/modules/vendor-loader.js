@@ -44,12 +44,12 @@
   const appScriptPlan = [
     {
       key: 'CinemaSpaShared',
-      url: '/js/modules/spa-shared.js?v=20260901-01',
+      url: '/js/modules/spa-shared.js?v=2',
       loaded: function () { return !!window.CinemaSpaShared; }
     },
     {
       key: 'CinemaAppPages',
-      url: '/js/modules/app-pages.js?v=20260901-01',
+      url: '/js/modules/app-pages.js?v=2',
       loaded: function () { return !!window.CinemaAppPages; }
     },
     {
@@ -112,7 +112,7 @@
     }
   }
 
-  function showBootError(message) {
+  function showBootError() {
     const root = document.getElementById('root');
     if (!root) {
       return;
@@ -126,15 +126,11 @@
     title.className = 'boot-error-title';
     title.textContent = '前端載入失敗';
 
-    const detail = document.createElement('pre');
-    detail.className = 'boot-error-detail';
-    detail.textContent = String(message || '未知錯誤').slice(0, 1000);
-
     const guidance = document.createElement('p');
     guidance.className = 'boot-error-guidance';
-    guidance.textContent = '請按 Ctrl+F5 強制重新整理後再試；若仍失敗，請確認本機前端靜態檔案可正常讀取。';
+    guidance.textContent = '請重新整理頁面後再試。';
 
-    panel.append(title, detail, guidance);
+    panel.append(title, guidance);
     root.replaceChildren(panel);
   }
 
@@ -149,7 +145,8 @@
       }
     } catch (err) {
       const message = err && err.message ? err.message : 'vendor-load-failed';
-      showBootError(message);
+      console.error('Cinema frontend failed to load:', message);
+      showBootError();
       window.dispatchEvent(new CustomEvent('cinema:vendor-failed', {
         detail: { message }
       }));

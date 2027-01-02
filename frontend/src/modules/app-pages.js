@@ -7,10 +7,32 @@ if (!shared) {
 const {
   LoadingState,
   ErrorState,
+  readApiErrorMessage,
+  CSRF_ERROR_MESSAGE,
   refreshMemberAuth,
   refreshBookingWindow,
   Hero
 } = shared;
+
+class PageError extends Error {}
+
+function orderStatusLabel(status) {
+  switch (status) {
+    case 'PENDING': return '待付款';
+    case 'PAID': return '已付款';
+    case 'FAILED': return '付款失敗';
+    case 'EXPIRED': return '已逾時';
+    case 'CANCELLED': return '已取消';
+    default: return '狀態不明';
+  }
+}
+
+function paymentFailureMessage(order) {
+  if (order?.status === 'EXPIRED') return '付款未完成：訂單已逾時，請重新下單。';
+  if (order?.failureReason === 'PAYMENT_TIMEOUT') return '付款未完成：付款逾時，請確認訂單狀態後再試。';
+  if (order?.failureReason === 'PAYMENT_FAILED') return '付款未完成：可在訂單逾時前重試同一筆付款。';
+  return '付款未完成，請確認訂單狀態。';
+}
 
 function redirectToMemberLogin(returnTo) {
   const safeReturnTo = typeof returnTo === 'string' && returnTo.startsWith('/')
@@ -70,10 +92,10 @@ const HomePage = {
   async mounted() {
     try {
       const res = await fetch('/api/movies');
-      if (!res.ok) throw new Error('Failed to load movie list');
+      if (!res.ok) throw new Error();
       this.movies = await res.json();
-    } catch (err) {
-      this.error = err.message || 'Unknown error';
+    } catch (_) {
+      this.error = '暫時無法載入電影列表，請稍後再試。';
     } finally {
       this.loading = false;
     }
@@ -121,10 +143,10 @@ const MovieDetailPage = {
   async mounted() {
     try {
       const res = await fetch(`/api/movies/${this.$route.params.movieId}`);
-      if (!res.ok) throw new Error('Failed to load movie details');
+      if (!res.ok) throw new Error();
       this.movie = await res.json();
-    } catch (err) {
-      this.error = err.message || 'Failed to load movie content';
+    } catch (_) {
+      this.error = '暫時無法載入電影資訊，請稍後再試。';
     } finally {
       this.loading = false;
     }
@@ -232,17 +254,17 @@ const SeatSelectionPage = {
           fetch(`/api/movies/${this.$route.params.movieId}`),
           fetch(`/api/movies/${this.$route.params.movieId}/showtimes/${this.$route.params.showtimeId}`)
         ]);
-        if (!movieRes.ok) throw new Error('Failed to load movie');
+        if (!movieRes.ok) throw new Error();
         if (!showtimeRes.ok) {
           if (showtimeRes.status === 410 || showtimeRes.status === 403 || showtimeRes.status === 404) {
-            throw new Error('目前非訂票時段或場次已開演，無法訂票。');
+            throw new PageError('目前非訂票時段或場次已開演，無法訂票。');
           }
-          throw new Error('Failed to load showtime');
+          throw new Error();
         }
         this.movie = await movieRes.json();
         this.details = await showtimeRes.json();
       } catch (err) {
-        this.error = err.message || 'Failed to load seat data';
+        this.error = err instanceof PageError ? err.message : '暫時無法載入座位資料，請稍後再試。';
       } finally {
         this.loading = false;
       }
@@ -330,8 +352,8 @@ const SeatSelectionPage = {
           return;
         }
         this.$router.push(checkoutPath);
-      } catch (err) {
-        this.purchaseError = err && err.message ? err.message : '無法前往結帳頁';
+      } catch (_) {
+        this.purchaseError = '暫時無法前往結帳頁，請稍後再試。';
       }
     },
     goBack() { this.$router.go(-1); }
@@ -413,8 +435,7 @@ const CheckoutPage = {
       paymentMode: 'SUCCESS',
       paymentModeOverrideEnabled: false,
       alreadyPaidOrder: null,
-      activeOrderId: null,
-      lastApiErrorCode: null
+      activeOrderId: null
     };
   },
   async mounted() {
@@ -454,73 +475,18 @@ const CheckoutPage = {
       } catch (_) {}
       return token || this.getCookie('XSRF-TOKEN');
     },
-    async readApiErrorMessage(response, fallbackMessage) {
-      let message = fallbackMessage;
-      this.lastApiErrorCode = null;
-      try {
-        const contentType = (response.headers && response.headers.get('content-type')) || '';
-        if (contentType.includes('application/json')) {
-          const data = await response.json();
-          const code = data && typeof data.code === 'string' ? data.code.trim() : '';
-          if (code) {
-            this.lastApiErrorCode = code;
-          }
-          const serverMessage = data && typeof data.message === 'string' ? data.message.trim() : '';
-          const serverError = data && typeof data.error === 'string' ? data.error.trim() : '';
-          if (code && (!serverMessage || serverMessage === 'Forbidden')) {
-            const mapped = this.mapApiErrorByCode(code);
-            if (mapped) return mapped;
-          }
-          if (serverMessage) return serverMessage;
-          if (serverError) return serverError;
-          return message;
+    async checkoutError(response, fallback) {
+      if (response.status === 403 || response.status === 401) {
+        const auth = await refreshMemberAuth();
+        if (!auth?.authenticated) {
+          redirectToMemberLogin(this.checkoutPath());
+          return null;
         }
-        const text = await response.text();
-        if (text && text.trim() && !/<!doctype html/i.test(text)) {
-          return text.trim().slice(0, 300);
+        if (response.status === 403) {
+          fallback = CSRF_ERROR_MESSAGE;
         }
-      } catch (_) {}
-      return message;
-    },
-    mapApiErrorByCode(code) {
-      const safe = typeof code === 'string' ? code.trim().toUpperCase() : '';
-      if (!safe) return '';
-      if (safe === 'CSRF_MISSING' || safe === 'CSRF_INVALID' || safe === 'CSRF_FAILED') {
-        return 'CSRF token 無效或已過期，請重新整理後再試。';
       }
-      if (safe === 'MEMBER_ACCESS_DENIED') {
-        return '沒有會員權限，請確認已使用會員帳號登入。';
-      }
-      if (safe === 'TICKET_RULE_VIOLATION') {
-        return '不符合購票規則，請檢查座位、張數與場次限制。';
-      }
-      if (safe === 'TICKET_CONFLICT') {
-        return '座位已被其他人預訂，請重新選位。';
-      }
-      if (safe === 'RATE_LIMIT_EXCEEDED') {
-        return '操作過於頻繁，請稍後再試。';
-      }
-      return '';
-    },
-    isCsrfRelatedMessage(message) {
-      const text = typeof message === 'string' ? message : '';
-      return /csrf|xsrf|token/i.test(text);
-    },
-    async resolveForbiddenMessage(defaultMessage, serverMessage) {
-      const message = (serverMessage || '').trim();
-      const checkJson = await refreshMemberAuth();
-      if (!checkJson || !checkJson.authenticated) {
-        redirectToMemberLogin(this.checkoutPath());
-        return null;
-      }
-      if (checkJson.employee && !checkJson.member) {
-        return `Forbidden：你目前是員工登入（${checkJson.username || ''}），請先員工登出後再用會員登入。`;
-      }
-      if (!message || message === defaultMessage || message === 'Forbidden' || this.isCsrfRelatedMessage(message)) {
-        const byCode = this.mapApiErrorByCode(this.lastApiErrorCode);
-        return byCode || 'CSRF token 無效或已過期，請重新整理後再試。';
-      }
-      return message;
+      return readApiErrorMessage(response, fallback);
     },
     checkoutPath() {
       return `/checkout/${encodeURIComponent(this.$route.params.movieId)}/showtimes/${encodeURIComponent(this.$route.params.showtimeId)}`;
@@ -541,12 +507,12 @@ const CheckoutPage = {
           fetch(`/api/movies/${this.$route.params.movieId}/showtimes/${this.$route.params.showtimeId}`),
           fetch('/member/api/orders/payment-options', { credentials: 'same-origin' })
         ]);
-        if (!movieRes.ok) throw new Error('Failed to load movie');
+        if (!movieRes.ok) throw new Error();
         if (!showtimeRes.ok) {
           if (showtimeRes.status === 410 || showtimeRes.status === 403 || showtimeRes.status === 404) {
-            throw new Error('目前非訂票時段或場次已開演，無法訂票。');
+            throw new PageError('目前非訂票時段或場次已開演，無法訂票。');
           }
-          throw new Error('Failed to load showtime');
+          throw new Error();
         }
         this.movie = await movieRes.json();
         this.details = await showtimeRes.json();
@@ -564,7 +530,7 @@ const CheckoutPage = {
           if (await this.restoreCheckoutOrder(null)) {
             return;
           }
-          throw new Error('這筆訂單已無法付款，請回到訂單列表確認最新狀態。');
+          throw new PageError('這筆訂單已無法付款，請回到訂單列表確認最新狀態。');
         }
 
         const raw = sessionStorage.getItem('pendingCheckout');
@@ -583,15 +549,15 @@ const CheckoutPage = {
             this.paySuccess = `此場次你已完成付款（訂單 #${existingPaidOrder.orderId}）。不能重複購買相同已成立座位。`;
             return;
           }
-          throw new Error('找不到結帳資料，請回到選位重新操作。');
+          throw new PageError('找不到結帳資料，請回到選位重新操作。');
         }
         const pending = JSON.parse(raw);
         if (!pending || pending.returnTo !== this.checkoutPath()) {
-          throw new Error('結帳資料不一致，請回到選位重新操作。');
+          throw new PageError('結帳資料不一致，請回到選位重新操作。');
         }
         if (Number.isFinite(pending.savedAt) && Date.now() - pending.savedAt > 30 * 60 * 1000) {
           sessionStorage.removeItem('pendingCheckout');
-          throw new Error('結帳資料已超過 30 分鐘，請重新選位。');
+          throw new PageError('結帳資料已超過 30 分鐘，請重新選位。');
         }
         const seats = Array.isArray(pending.seatIds) ? pending.seatIds : [];
         const normalized = [];
@@ -604,7 +570,7 @@ const CheckoutPage = {
           if (normalized.length >= 4) break;
         }
         if (normalized.length === 0) {
-          throw new Error('請至少選擇 1 個座位。');
+          throw new PageError('請至少選擇 1 個座位。');
         }
         this.seatIds = normalized;
         this.unitPrice = 300;
@@ -614,11 +580,11 @@ const CheckoutPage = {
           const unavailable = this.findUnavailableSeats(normalized);
           if (unavailable.length > 0) {
             sessionStorage.removeItem('pendingCheckout');
-            throw new Error(`座位 ${unavailable.join(', ')} 已被預訂，請重新選位。`);
+            throw new PageError(`座位 ${unavailable.join(', ')} 已被預訂，請重新選位。`);
           }
         }
       } catch (err) {
-        this.error = err && err.message ? err.message : '無法載入結帳頁';
+        this.error = err instanceof PageError ? err.message : '暫時無法載入結帳頁，請稍後再試。';
       } finally {
         this.loading = false;
       }
@@ -675,13 +641,7 @@ const CheckoutPage = {
           }
 
           if (!createRes.ok) {
-            let msg = '建立訂單失敗';
-            msg = await this.readApiErrorMessage(createRes, msg);
-            if (createRes.status === 403) {
-              msg = await this.resolveForbiddenMessage('建立訂單失敗', msg);
-              if (!msg) return;
-            }
-            this.payError = msg;
+            this.payError = await this.checkoutError(createRes, '建立訂單失敗，請稍後再試。');
             return;
           }
 
@@ -728,13 +688,7 @@ const CheckoutPage = {
         }
 
         if (!payRes.ok) {
-          let msg = '付款失敗';
-          msg = await this.readApiErrorMessage(payRes, msg);
-          if (payRes.status === 403) {
-            msg = await this.resolveForbiddenMessage('付款失敗', msg);
-            if (!msg) return;
-          }
-          this.payError = msg;
+          this.payError = await this.checkoutError(payRes, '付款失敗，請確認訂單狀態後再試。');
           return;
         }
 
@@ -744,10 +698,7 @@ const CheckoutPage = {
           if (typeof paid.totalPrice === 'number') this.totalPrice = paid.totalPrice;
         }
         if (!paid || paid.status !== 'PAID') {
-          const reason = paid && typeof paid.failureReason === 'string' && paid.failureReason
-            ? paid.failureReason
-            : (paid && paid.status ? `狀態為 ${paid.status}` : '付款未完成');
-          this.payError = `付款未完成：${reason}`;
+          this.payError = paymentFailureMessage(paid);
           // EXPIRED means this order can no longer be paid.
           if (paid && paid.status === 'EXPIRED') {
             this.activeOrderId = null;
@@ -769,8 +720,8 @@ const CheckoutPage = {
         sessionStorage.removeItem(idempotencyStorageKey);
         sessionStorage.removeItem(this.checkoutOrderStorageKey());
         sessionStorage.removeItem('pendingCheckout');
-      } catch (err) {
-        this.payError = err && err.message ? err.message : '付款失敗';
+      } catch (_) {
+        this.payError = '無法確認付款結果，請先查看訂單狀態。';
       } finally {
         this.paying = false;
       }
@@ -896,7 +847,7 @@ const OrdersPage = {
               <div class="showtime-meta">
                 <strong>#{{ o.orderId }}</strong>
                 <span>{{ o.auditorium }}</span>
-                <span>{{ o.status }}</span>
+                <span>{{ orderStatusLabel(o.status) }}</span>
                 <span>{{ o.totalQty }} 張</span>
               </div>
               <div class="action-row">
@@ -919,15 +870,16 @@ const OrdersPage = {
     }
     try {
       const res = await fetch('/member/api/orders', { credentials: 'same-origin' });
-      if (!res.ok) throw new Error('Failed to load orders');
+      if (!res.ok) throw new Error();
       this.orders = await res.json();
-    } catch (err) {
-      this.error = err.message || '無法載入訂單';
+    } catch (_) {
+      this.error = '暫時無法載入訂單，請稍後再試。';
     } finally {
       this.loading = false;
     }
   },
   methods: {
+    orderStatusLabel,
     goBack() { this.$router.go(-1); },
     isPayable(order) {
       return !!order && (order.status === 'PENDING' || order.status === 'FAILED');
@@ -947,7 +899,7 @@ const OrderDetailPage = {
         <ErrorState v-else-if="error" :message="error" />
         <template v-else>
           <h2 class="order-heading">訂單 #{{ order.orderId }}</h2>
-          <p><strong>狀態：</strong>{{ order.status }}</p>
+          <p><strong>狀態：</strong>{{ orderStatusLabel(order.status) }}</p>
           <p><strong>影廳：</strong>{{ order.auditorium }}</p>
           <p><strong>座位：</strong>{{ order.seatIds.join(', ') }}</p>
           <div class="action-row">
@@ -972,6 +924,7 @@ const OrderDetailPage = {
     await this.loadDetail();
   },
   methods: {
+    orderStatusLabel,
     getCookie(name) {
       const target = name + '=';
       const parts = document.cookie ? document.cookie.split(';') : [];
@@ -993,10 +946,10 @@ const OrderDetailPage = {
       this.actionSuccess = null;
       try {
         const res = await fetch(`/member/api/orders/${this.$route.params.orderId}`, { credentials: 'same-origin' });
-        if (!res.ok) throw new Error('Failed to load order');
+        if (!res.ok) throw new Error();
         this.order = await res.json();
-      } catch (err) {
-        this.error = err.message || '無法載入訂單';
+      } catch (_) {
+        this.error = '暫時無法載入訂單，請稍後再試。';
       } finally {
         this.loading = false;
       }
@@ -1015,18 +968,13 @@ const OrderDetailPage = {
           }
         });
         if (!res.ok) {
-          let msg = '取消失敗';
-          try {
-            const data = await res.json();
-            msg = data && data.message ? data.message : msg;
-          } catch (_) {}
-          this.actionError = msg;
+          this.actionError = await readApiErrorMessage(res, '取消失敗，請稍後再試。');
           return;
         }
         this.order = await res.json();
         this.actionSuccess = '已取消訂單';
-      } catch (err) {
-        this.actionError = err && err.message ? err.message : '取消失敗';
+      } catch (_) {
+        this.actionError = '取消失敗，請稍後再試。';
       }
     },
     retryPaymentUrl() {

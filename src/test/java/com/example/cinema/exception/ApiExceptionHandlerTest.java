@@ -28,7 +28,7 @@ class ApiExceptionHandlerTest {
         ResponseEntity<ApiError> response = handler.unknown(new IllegalStateException("database secret"), request);
 
         assertEquals(500, response.getStatusCode().value());
-        assertEquals("Internal server error", response.getBody().message());
+        assertEquals("系統暫時無法處理，請稍後再試。", response.getBody().message());
         assertFalse(response.getBody().message().contains("database secret"));
         assertTrue(output.getOut().contains("trace-123") || output.getErr().contains("trace-123"));
         assertTrue(output.getOut().contains("database secret") || output.getErr().contains("database secret"));

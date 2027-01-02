@@ -5,8 +5,14 @@
 <body class="standalone-page error-page">
 <main class="standalone-panel">
     <h1 th:text="${status != null ? status : 500}">500</h1>
-    <p th:text="${error != null ? error : '系統錯誤'}">系統錯誤</p>
-    <p th:text="${message != null && !#strings.isEmpty(message) ? message : '請稍後再試。'}">請稍後再試。</p>
+    <p th:switch="${status}">
+        <span th:case="400">請求格式有誤，請檢查後再試。</span>
+        <span th:case="403">你沒有權限執行這項操作。</span>
+        <span th:case="405">此頁面不支援這項操作。</span>
+        <span th:case="429">操作過於頻繁，請稍後再試。</span>
+        <span th:case="503">服務暫時無法使用，請稍後再試。</span>
+        <span th:case="*">系統暫時無法處理，請稍後再試。</span>
+    </p>
     <p><a href="/">返回首頁</a></p>
 </main>
 </body>

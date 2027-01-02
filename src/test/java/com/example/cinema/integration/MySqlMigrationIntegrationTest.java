@@ -1,6 +1,7 @@
 package com.example.cinema.integration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,10 +11,14 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -21,6 +26,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.flywaydb.core.Flyway;
@@ -30,22 +37,37 @@ import org.flywaydb.core.api.output.MigrateResult;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import com.example.cinema.CinemaApplication;
+import com.example.cinema.config.AppClock;
+import com.example.cinema.dao.MemberOrderDao;
+import com.example.cinema.dao.OrderReservationDao;
 import com.example.cinema.exception.RateLimitExceededException;
+import com.example.cinema.exception.TicketPurchaseRuleViolationException;
 import com.example.cinema.service.ApiRateLimitService;
+import com.example.cinema.service.MemberLoyaltyService;
+import com.example.cinema.service.MemberOrderService;
+import com.example.cinema.service.MovieService;
+import com.example.cinema.service.OrderMaintenanceService;
+import com.example.cinema.service.OrderPaymentService;
+import com.example.cinema.service.PaymentMode;
 
 @EnabledIfSystemProperty(named = "mysql.integration", matches = "true")
 @DisplayName("MySQL migration 整合測試")
 class MySqlMigrationIntegrationTest {
 
-    private static final String EXPECTED_VERSION = "48";
+    private static final String EXPECTED_VERSION = "49";
 
     @Test
-    @DisplayName("應在 MySQL 完整套用 migration 並強制訂單與場次完整性")
+    @DisplayName("應在 MySQL 完整遷移並驗證場次、付款與點數一致性")
     void shouldMigrateAndEnforceOrderReservationForeignKeys() throws Exception {
         String url = requiredEnvironment("MYSQL_TEST_URL");
         String username = requiredEnvironment("MYSQL_TEST_USERNAME");
@@ -123,6 +145,134 @@ class MySqlMigrationIntegrationTest {
         }
 
         assertRateLimitIsAtomicAcrossIndependentServices(url, username, password);
+        assertWorkflowIntegrityOnMysql(url, username, password);
+    }
+
+    private static void assertWorkflowIntegrityOnMysql(String url, String username, String password) throws Exception {
+        try (var context = new SpringApplicationBuilder(CinemaApplication.class)
+                .web(WebApplicationType.SERVLET)
+                .run("--spring.config.location=classpath:/application.properties",
+                        "--spring.config.import=optional:classpath:/unused-mysql-test-config.properties",
+                        "--spring.profiles.active=prod", "--spring.devtools.restart.enabled=false",
+                        "--spring.flyway.enabled=false", "--springdoc.api-docs.enabled=false",
+                        "--server.port=-1",
+                        "--DB_URL=" + url, "--DB_USERNAME=" + username, "--DB_PASSWORD=" + password,
+                        "--app.order.expire-check-ms=3600000", "--app.order-side-effect.process-ms=3600000")) {
+            JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
+            TransactionTemplate tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+            MovieService movies = context.getBean(MovieService.class);
+            assertSerializedShowtimeEdits(jdbc, tx, movies);
+            assertStalledPaymentRetainsSeat(jdbc, movies, context.getBean(MemberOrderService.class),
+                    context.getBean(OrderPaymentService.class), context.getBean(OrderMaintenanceService.class),
+                    context.getBean(MemberOrderDao.class), context.getBean(OrderReservationDao.class));
+            assertPointRecalculationIncludesConcurrentRedemption(jdbc, tx, context.getBean(MemberLoyaltyService.class));
+        }
+    }
+
+    private static void assertSerializedShowtimeEdits(JdbcTemplate jdbc, TransactionTemplate tx, MovieService movies)
+            throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<IllegalArgumentException> waiting = tx.execute(status -> {
+                jdbc.queryForList("SELECT lock_id FROM cinema_schedule_lock WHERE lock_id = 1 FOR UPDATE");
+                CountDownLatch started = new CountDownLatch(1);
+                Future<IllegalArgumentException> second = executor.submit(() -> {
+                    started.countDown();
+                    try {
+                        movies.saveShowtimeOverride("mv-02", "mysql-race-b", "08:15", 30, "3號廳", "admin02");
+                        return null;
+                    } catch (IllegalArgumentException ex) {
+                        return ex;
+                    }
+                });
+                await(started);
+                assertThrows(TimeoutException.class, () -> second.get(300, TimeUnit.MILLISECONDS));
+                movies.saveShowtimeOverride("mv-01", "mysql-race-a", "08:05", 30, "3號廳", "admin01");
+                return second;
+            });
+            var error = waiting.get(5, TimeUnit.SECONDS);
+            assertNotNull(error);
+            assertTrue(error.getMessage().contains("時間重疊"));
+            assertEquals(1, jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM showtime_overrides WHERE showtime_id LIKE 'mysql-race-%'", Integer.class));
+        } finally {
+            executor.shutdownNow();
+            jdbc.update("DELETE FROM showtime_overrides WHERE showtime_id LIKE 'mysql-race-%'");
+        }
+    }
+
+    private static void assertStalledPaymentRetainsSeat(
+            JdbcTemplate jdbc, MovieService movies, MemberOrderService orders, OrderPaymentService payments,
+            OrderMaintenanceService maintenance, MemberOrderDao orderDao, OrderReservationDao reservationDao) {
+        String member = "mysql-stalled-payment";
+        jdbc.update("INSERT INTO members (nickname, password) VALUES (?, 'test-only')", member);
+        try {
+            long memberId = jdbc.queryForObject("SELECT id FROM members WHERE nickname = ?", Long.class, member);
+            var details = movies.getShowtimeDetails("mv-01", "mv-01-st1");
+            Instant startsAt = movies.resolveShowStartInstant(details.getShowtime());
+            LocalDate showDate = startsAt.atZone(AppClock.zoneId()).toLocalDate();
+            long orderId = orderDao.insert(memberId, "mv-01", "mv-01-st1", showDate, startsAt,
+                    166, "1號廳", 1, 300, 300);
+            reservationDao.insertSeatHold(orderId, memberId, "mv-01", "mv-01-st1", showDate, startsAt, "1號廳", "B03");
+            Timestamp old = Timestamp.from(AppClock.nowInstant().minus(30, ChronoUnit.MINUTES));
+            jdbc.update("UPDATE member_orders SET created_at = ? WHERE id = ?", old, orderId);
+            jdbc.update("INSERT INTO payment_transactions (order_id, member_id, amount, mode, gateway, status, requested_at) " +
+                    "VALUES (?, ?, 300, 'SUCCESS', 'MOCK', 'PROCESSING', ?)", orderId, memberId, old);
+
+            var retry = assertThrows(TicketPurchaseRuleViolationException.class,
+                    () -> orders.payOrder(member, orderId, PaymentMode.SUCCESS, "mysql-retry"));
+            assertTrue(retry.getMessage().contains("避免重複扣款"));
+            String attemptStatus = "SELECT status FROM payment_transactions WHERE order_id = ?";
+            assertEquals("UNKNOWN", jdbc.queryForObject(attemptStatus, String.class, orderId));
+            jdbc.update("UPDATE payment_transactions SET status = 'PROCESSING' WHERE order_id = ?", orderId);
+            payments.recoverStalePaymentAttempts();
+            assertEquals("UNKNOWN", jdbc.queryForObject(attemptStatus, String.class, orderId));
+            maintenance.expireTimedOutPendingOrders();
+            assertEquals("PENDING", jdbc.queryForObject("SELECT status FROM member_orders WHERE id = ?", String.class, orderId));
+            assertTrue(movies.getSeatLayout("mv-01", "mv-01-st1").getSeats().stream()
+                    .anyMatch(seat -> "B03".equals(seat.getSeatId()) && seat.isReserved()));
+        } finally {
+            jdbc.update("DELETE FROM members WHERE nickname = ?", member);
+        }
+    }
+
+    private static void assertPointRecalculationIncludesConcurrentRedemption(
+            JdbcTemplate jdbc, TransactionTemplate tx, MemberLoyaltyService loyalty) throws Exception {
+        String member = "mysql-points-recalculation";
+        jdbc.update("INSERT INTO members (nickname, password) VALUES (?, 'test-only')", member);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            long memberId = jdbc.queryForObject("SELECT id FROM members WHERE nickname = ?", Long.class, member);
+            loyalty.awardPaidOrder(memberId, 1, 1000, AppClock.nowInstant());
+            Future<Integer> recalculation = tx.execute(status -> {
+                jdbc.queryForList("SELECT points_balance FROM member_point_balance WHERE member_id = ? FOR UPDATE", memberId);
+                CountDownLatch started = new CountDownLatch(1);
+                Future<Integer> pending = executor.submit(() -> {
+                    started.countDown();
+                    return loyalty.recalculateAllMemberPointBalances();
+                });
+                await(started);
+                assertThrows(TimeoutException.class, () -> pending.get(300, TimeUnit.MILLISECONDS));
+                assertEquals(50, loyalty.redeem(member, "POPCORN_S"));
+                return pending;
+            });
+            assertTrue(recalculation.get(5, TimeUnit.SECONDS) >= 1);
+            assertEquals(50, loyalty.currentPoints(member));
+            assertEquals(50, jdbc.queryForObject(
+                    "SELECT SUM(points_delta) FROM member_point_ledger WHERE member_id = ?", Integer.class, memberId));
+        } finally {
+            executor.shutdownNow();
+            jdbc.update("DELETE FROM members WHERE nickname = ?", member);
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(5, TimeUnit.SECONDS), "等待測試執行緒逾時");
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(ex);
+        }
     }
 
     private static void assertRateLimitIsAtomicAcrossIndependentServices(

@@ -292,13 +292,13 @@ public class SecurityConfig {
                         String message;
                         String code;
                         if (accessDeniedException instanceof MissingCsrfTokenException) {
-                            message = "缺少 CSRF token，請重新整理頁面後再試。";
+                            message = "缺少表單驗證憑證，請重新整理頁面後再試。";
                             code = "CSRF_MISSING";
                         } else if (accessDeniedException instanceof InvalidCsrfTokenException) {
-                            message = "CSRF token 不一致或已過期，請重新整理頁面後再試。";
+                            message = "表單驗證無效或已過期，請重新整理頁面後再試。";
                             code = "CSRF_INVALID";
                         } else if (accessDeniedException instanceof CsrfException) {
-                            message = "CSRF 驗證失敗，請重新整理頁面後再試。";
+                            message = "表單驗證失敗，請重新整理頁面後再試。";
                             code = "CSRF_FAILED";
                         } else {
                             message = "沒有會員權限，請確認已使用會員帳號登入。";
@@ -307,7 +307,7 @@ public class SecurityConfig {
                         writeJsonError(response, HttpStatus.FORBIDDEN, code, message);
                         return;
                     }
-                    response.sendError(HttpStatus.FORBIDDEN.value(), "Forbidden");
+                    response.sendError(HttpStatus.FORBIDDEN.value());
                 }))
                 // Keep CSRF enabled for member pages.
                 // Only ignore non-sensitive heartbeat endpoint.

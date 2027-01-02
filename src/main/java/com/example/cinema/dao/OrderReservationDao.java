@@ -59,16 +59,12 @@ public class OrderReservationDao {
             String movieId,
             String showtimeId,
             Instant showStartAt,
-            Instant holdThreshold,
             Long excludedOrderId) {
         String excludedClause = excludedOrderId == null
                 ? ""
                 : " AND (mt.order_id IS NULL OR mt.order_id <> ?)";
         String sql = "SELECT COUNT(*) FROM member_tickets mt " +
-                "LEFT JOIN member_orders mo ON mo.id = mt.order_id " +
-                "WHERE mt.member_id = ? AND mt.movie_id = ? AND mt.showtime_id = ? AND mt.show_start_at = ? " +
-                "AND (mt.order_id IS NULL OR mo.status = 'PAID' " +
-                "OR (mo.status IN ('PENDING', 'FAILED') AND mo.created_at >= ?))" +
+                "WHERE mt.member_id = ? AND mt.movie_id = ? AND mt.showtime_id = ? AND mt.show_start_at = ?" +
                 excludedClause;
         Integer count = excludedOrderId == null
                 ? jdbcTemplate.queryForObject(
@@ -77,8 +73,7 @@ public class OrderReservationDao {
                         memberId,
                         movieId,
                         showtimeId,
-                        Timestamp.from(showStartAt),
-                        Timestamp.from(holdThreshold))
+                        Timestamp.from(showStartAt))
                 : jdbcTemplate.queryForObject(
                         sql,
                         Integer.class,
@@ -86,7 +81,6 @@ public class OrderReservationDao {
                         movieId,
                         showtimeId,
                         Timestamp.from(showStartAt),
-                        Timestamp.from(holdThreshold),
                         excludedOrderId);
         return count == null ? 0 : count.intValue();
     }
